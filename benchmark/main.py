@@ -246,16 +246,16 @@ class ScenarioResult:
     reasoning_tokens: int = 0
     error: str = ""
     reasoning_starved: bool = False
+    finish_reason: str = ""
 
     @property
     def is_starved(self) -> bool:
         if self.reasoning_starved:
             return True
-        ans_tok = max(self.completion_tokens - self.reasoning_tokens, 0)
-        return (not self.ok) and self.completion_tokens > 0 and self.reasoning_tokens > 0 and (
-            ans_tok < 32 or self.reasoning_tokens >= (self.completion_tokens * 0.75)
-        )
-
+        if self.finish_reason == "length" and self.reasoning_tokens > 0:
+            ans_tok = max(self.completion_tokens - self.reasoning_tokens, 0)
+            return (ans_tok < 32) or (self.reasoning_tokens >= (self.completion_tokens * 0.75))
+        return False
 def _on_chunk(state: ReqState, tracker: Tracker, live: LiveUI, chunk: dict) -> None:
     choices = chunk.get("choices") or []
     if choices:
@@ -389,7 +389,9 @@ async def _run_scenario(client, tracker, live, cfg, sc) -> ScenarioResult:
                 st.status = "error"
                 return ScenarioResult(id=name, category=sc["category"], error=res.error,
                                       prompt_tokens=tot_prompt, completion_tokens=tot_tokens,
-                                      reasoning_tokens=tot_reasoning)
+                                      reasoning_tokens=tot_reasoning,
+                                      reasoning_starved=st.reasoning_starved,
+                                      finish_reason=res.finish_reason or "")
             calls = [{"name": tc.name, "arguments": parse_args(tc.arguments)} for tc in res.tool_calls]
             if turn == 0:
                 first_calls = calls
@@ -413,7 +415,9 @@ async def _run_scenario(client, tracker, live, cfg, sc) -> ScenarioResult:
         st.finish_reason = detail
         return ScenarioResult(id=name, category=sc["category"], ok=ok, detail=detail,
                               prompt_tokens=tot_prompt, completion_tokens=tot_tokens,
-                              reasoning_tokens=tot_reasoning)
+                              reasoning_tokens=tot_reasoning,
+                              reasoning_starved=st.reasoning_starved,
+                              finish_reason=res.finish_reason or "")
     finally:
         st.elapsed_s = time.monotonic() - st.started_at
         st.tps = tot_tokens / st.elapsed_s if st.elapsed_s > 0 else 0.0
@@ -458,14 +462,18 @@ async def _one_ifeval(client, tracker, live, cfg, sc) -> ScenarioResult:
             return ScenarioResult(id=name, category="ifeval", error=res.error,
                                   prompt_tokens=res.prompt_tokens,
                                   completion_tokens=res.completion_tokens,
-                                  reasoning_tokens=res.reasoning_tokens)
+                                  reasoning_tokens=res.reasoning_tokens,
+                                  reasoning_starved=st.reasoning_starved,
+                                  finish_reason=res.finish_reason or "")
         ok, detail = grade_ifeval(sc["rule_id"], res.content)
         st.status = "ok" if ok else "fail"
         st.finish_reason = detail
         return ScenarioResult(id=name, category="ifeval", ok=ok, detail=detail,
                               prompt_tokens=res.prompt_tokens,
                               completion_tokens=res.completion_tokens,
-                              reasoning_tokens=res.reasoning_tokens)
+                              reasoning_tokens=res.reasoning_tokens,
+                              reasoning_starved=st.reasoning_starved,
+                              finish_reason=res.finish_reason or "")
     finally:
         live.note_done(st)
 
@@ -495,14 +503,18 @@ async def _one_gsm8k(client, tracker, live, cfg, sc) -> ScenarioResult:
             return ScenarioResult(id=name, category="aime", error=res.error,
                                   prompt_tokens=res.prompt_tokens,
                                   completion_tokens=res.completion_tokens,
-                                  reasoning_tokens=res.reasoning_tokens)
+                                  reasoning_tokens=res.reasoning_tokens,
+                                  reasoning_starved=st.reasoning_starved,
+                                  finish_reason=res.finish_reason or "")
         ok, detail = grade_gsm8k(sc["expected_answer"], res.content)
         st.status = "ok" if ok else "fail"
         st.finish_reason = detail
         return ScenarioResult(id=name, category="aime", ok=ok, detail=detail,
                               prompt_tokens=res.prompt_tokens,
                               completion_tokens=res.completion_tokens,
-                              reasoning_tokens=res.reasoning_tokens)
+                              reasoning_tokens=res.reasoning_tokens,
+                              reasoning_starved=st.reasoning_starved,
+                              finish_reason=res.finish_reason or "")
     finally:
         live.note_done(st)
 
@@ -532,14 +544,18 @@ async def _one_gpqa(client, tracker, live, cfg, sc) -> ScenarioResult:
             return ScenarioResult(id=name, category="gpqa", error=res.error,
                                   prompt_tokens=res.prompt_tokens,
                                   completion_tokens=res.completion_tokens,
-                                  reasoning_tokens=res.reasoning_tokens)
+                                  reasoning_tokens=res.reasoning_tokens,
+                                  reasoning_starved=st.reasoning_starved,
+                                  finish_reason=res.finish_reason or "")
         ok, detail = grade_gpqa(sc["expected_answer"], res.content)
         st.status = "ok" if ok else "fail"
         st.finish_reason = detail
         return ScenarioResult(id=name, category="gpqa", ok=ok, detail=detail,
                               prompt_tokens=res.prompt_tokens,
                               completion_tokens=res.completion_tokens,
-                              reasoning_tokens=res.reasoning_tokens)
+                              reasoning_tokens=res.reasoning_tokens,
+                              reasoning_starved=st.reasoning_starved,
+                              finish_reason=res.finish_reason or "")
     finally:
         live.note_done(st)
 
@@ -569,14 +585,18 @@ async def _one_humaneval(client, tracker, live, cfg, sc) -> ScenarioResult:
             return ScenarioResult(id=name, category="humaneval", error=res.error,
                                   prompt_tokens=res.prompt_tokens,
                                   completion_tokens=res.completion_tokens,
-                                  reasoning_tokens=res.reasoning_tokens)
+                                  reasoning_tokens=res.reasoning_tokens,
+                                  reasoning_starved=st.reasoning_starved,
+                                  finish_reason=res.finish_reason or "")
         ok, detail = grade_humaneval(sc["prompt"], sc["test"], res.content)
         st.status = "ok" if ok else "fail"
         st.finish_reason = detail
         return ScenarioResult(id=name, category="humaneval", ok=ok, detail=detail,
                               prompt_tokens=res.prompt_tokens,
                               completion_tokens=res.completion_tokens,
-                              reasoning_tokens=res.reasoning_tokens)
+                              reasoning_tokens=res.reasoning_tokens,
+                              reasoning_starved=st.reasoning_starved,
+                              finish_reason=res.finish_reason or "")
     finally:
         live.note_done(st)
 
@@ -606,14 +626,18 @@ async def _one_critpt(client, tracker, live, cfg, sc) -> ScenarioResult:
             return ScenarioResult(id=name, category="critpt", error=res.error,
                                   prompt_tokens=res.prompt_tokens,
                                   completion_tokens=res.completion_tokens,
-                                  reasoning_tokens=res.reasoning_tokens)
+                                  reasoning_tokens=res.reasoning_tokens,
+                                  reasoning_starved=st.reasoning_starved,
+                                  finish_reason=res.finish_reason or "")
         ok, detail = grade_critpt(sc["expected_answer"], res.content)
         st.status = "ok" if ok else "fail"
         st.finish_reason = detail
         return ScenarioResult(id=name, category="critpt", ok=ok, detail=detail,
                               prompt_tokens=res.prompt_tokens,
                               completion_tokens=res.completion_tokens,
-                              reasoning_tokens=res.reasoning_tokens)
+                              reasoning_tokens=res.reasoning_tokens,
+                              reasoning_starved=st.reasoning_starved,
+                              finish_reason=res.finish_reason or "")
     finally:
         live.note_done(st)
 
@@ -643,14 +667,18 @@ async def _one_hle(client, tracker, live, cfg, sc) -> ScenarioResult:
             return ScenarioResult(id=name, category="hle", error=res.error,
                                   prompt_tokens=res.prompt_tokens,
                                   completion_tokens=res.completion_tokens,
-                                  reasoning_tokens=res.reasoning_tokens)
+                                  reasoning_tokens=res.reasoning_tokens,
+                                  reasoning_starved=st.reasoning_starved,
+                                  finish_reason=res.finish_reason or "")
         ok, detail = grade_hle(sc["expected_answer"], res.content)
         st.status = "ok" if ok else "fail"
         st.finish_reason = detail
         return ScenarioResult(id=name, category="hle", ok=ok, detail=detail,
                               prompt_tokens=res.prompt_tokens,
                               completion_tokens=res.completion_tokens,
-                              reasoning_tokens=res.reasoning_tokens)
+                              reasoning_tokens=res.reasoning_tokens,
+                              reasoning_starved=st.reasoning_starved,
+                              finish_reason=res.finish_reason or "")
     finally:
         live.note_done(st)
 
@@ -690,8 +718,9 @@ async def _run_banking_scenario(client, tracker, live, cfg, sc) -> ScenarioResul
                 st.status = "error"
                 return ScenarioResult(id=name, category="banking", error=res.error,
                                       prompt_tokens=tot_prompt, completion_tokens=tot_tokens,
-                                      reasoning_tokens=tot_reasoning)
-            calls = [{"name": tc.name, "arguments": parse_args(tc.arguments)} for tc in res.tool_calls]
+                                      reasoning_tokens=tot_reasoning,
+                                      reasoning_starved=st.reasoning_starved,
+                                      finish_reason=res.finish_reason or "")
             if turn == 0:
                 first_calls = calls
             assistant = {"role": "assistant", "content": res.content or ""}
@@ -714,7 +743,9 @@ async def _run_banking_scenario(client, tracker, live, cfg, sc) -> ScenarioResul
         st.finish_reason = detail
         return ScenarioResult(id=name, category="banking", ok=ok, detail=detail,
                               prompt_tokens=tot_prompt, completion_tokens=tot_tokens,
-                              reasoning_tokens=tot_reasoning)
+                              reasoning_tokens=tot_reasoning,
+                              reasoning_starved=st.reasoning_starved,
+                              finish_reason=res.finish_reason or "")
     finally:
         st.elapsed_s = time.monotonic() - st.started_at
         st.tps = tot_tokens / st.elapsed_s if st.elapsed_s > 0 else 0.0
@@ -748,14 +779,18 @@ async def _one_gdpval(client, tracker, live, cfg, sc) -> ScenarioResult:
             return ScenarioResult(id=name, category="gdpval", error=res.error,
                                   prompt_tokens=res.prompt_tokens,
                                   completion_tokens=res.completion_tokens,
-                                  reasoning_tokens=res.reasoning_tokens)
+                                  reasoning_tokens=res.reasoning_tokens,
+                                  reasoning_starved=st.reasoning_starved,
+                                  finish_reason=res.finish_reason or "")
         ok, detail = grade_gdpval(sc["rule_id"], res.content)
         st.status = "ok" if ok else "fail"
         st.finish_reason = detail
         return ScenarioResult(id=name, category="gdpval", ok=ok, detail=detail,
                               prompt_tokens=res.prompt_tokens,
                               completion_tokens=res.completion_tokens,
-                              reasoning_tokens=res.reasoning_tokens)
+                              reasoning_tokens=res.reasoning_tokens,
+                              reasoning_starved=st.reasoning_starved,
+                              finish_reason=res.finish_reason or "")
     finally:
         live.note_done(st)
 
@@ -785,14 +820,18 @@ async def _one_omniscience(client, tracker, live, cfg, sc) -> ScenarioResult:
             return ScenarioResult(id=name, category="omniscience", error=res.error,
                                   prompt_tokens=res.prompt_tokens,
                                   completion_tokens=res.completion_tokens,
-                                  reasoning_tokens=res.reasoning_tokens)
+                                  reasoning_tokens=res.reasoning_tokens,
+                                  reasoning_starved=st.reasoning_starved,
+                                  finish_reason=res.finish_reason or "")
         ok, detail = grade_omniscience(sc, res.content)
         st.status = "ok" if ok else "fail"
         st.finish_reason = detail
         return ScenarioResult(id=name, category="omniscience", ok=ok, detail=detail,
                               prompt_tokens=res.prompt_tokens,
                               completion_tokens=res.completion_tokens,
-                              reasoning_tokens=res.reasoning_tokens)
+                              reasoning_tokens=res.reasoning_tokens,
+                              reasoning_starved=st.reasoning_starved,
+                              finish_reason=res.finish_reason or "")
     finally:
         live.note_done(st)
 
@@ -822,14 +861,18 @@ async def _one_scicode(client, tracker, live, cfg, sc) -> ScenarioResult:
             return ScenarioResult(id=name, category="scicode", error=res.error,
                                   prompt_tokens=res.prompt_tokens,
                                   completion_tokens=res.completion_tokens,
-                                  reasoning_tokens=res.reasoning_tokens)
+                                  reasoning_tokens=res.reasoning_tokens,
+                                  reasoning_starved=st.reasoning_starved,
+                                  finish_reason=res.finish_reason or "")
         ok, detail = grade_scicode(sc["entry_point"], sc["prompt"], sc["test"], res.content)
         st.status = "ok" if ok else "fail"
         st.finish_reason = detail
         return ScenarioResult(id=name, category="scicode", ok=ok, detail=detail,
                               prompt_tokens=res.prompt_tokens,
                               completion_tokens=res.completion_tokens,
-                              reasoning_tokens=res.reasoning_tokens)
+                              reasoning_tokens=res.reasoning_tokens,
+                              reasoning_starved=st.reasoning_starved,
+                              finish_reason=res.finish_reason or "")
     finally:
         live.note_done(st)
 
@@ -869,8 +912,9 @@ async def _run_terminal_scenario(client, tracker, live, cfg, sc) -> ScenarioResu
                 st.status = "error"
                 return ScenarioResult(id=name, category="terminal", error=res.error,
                                       prompt_tokens=tot_prompt, completion_tokens=tot_tokens,
-                                      reasoning_tokens=tot_reasoning)
-            calls = [{"name": tc.name, "arguments": parse_args(tc.arguments)} for tc in res.tool_calls]
+                                      reasoning_tokens=tot_reasoning,
+                                      reasoning_starved=st.reasoning_starved,
+                                      finish_reason=res.finish_reason or "")
             if turn == 0:
                 first_calls = calls
             assistant = {"role": "assistant", "content": res.content or ""}
@@ -893,7 +937,9 @@ async def _run_terminal_scenario(client, tracker, live, cfg, sc) -> ScenarioResu
         st.finish_reason = detail
         return ScenarioResult(id=name, category="terminal", ok=ok, detail=detail,
                               prompt_tokens=tot_prompt, completion_tokens=tot_tokens,
-                              reasoning_tokens=tot_reasoning)
+                              reasoning_tokens=tot_reasoning,
+                              reasoning_starved=st.reasoning_starved,
+                              finish_reason=res.finish_reason or "")
     finally:
         st.elapsed_s = time.monotonic() - st.started_at
         st.tps = tot_tokens / st.elapsed_s if st.elapsed_s > 0 else 0.0
@@ -927,14 +973,18 @@ async def _one_lcr(client, tracker, live, cfg, sc) -> ScenarioResult:
             return ScenarioResult(id=name, category="lcr", error=res.error,
                                   prompt_tokens=res.prompt_tokens,
                                   completion_tokens=res.completion_tokens,
-                                  reasoning_tokens=res.reasoning_tokens)
+                                  reasoning_tokens=res.reasoning_tokens,
+                                  reasoning_starved=st.reasoning_starved,
+                                  finish_reason=res.finish_reason or "")
         ok, detail = grade_lcr(sc, res.content)
         st.status = "ok" if ok else "fail"
         st.finish_reason = detail
         return ScenarioResult(id=name, category="lcr", ok=ok, detail=detail,
                               prompt_tokens=res.prompt_tokens,
                               completion_tokens=res.completion_tokens,
-                              reasoning_tokens=res.reasoning_tokens)
+                              reasoning_tokens=res.reasoning_tokens,
+                              reasoning_starved=st.reasoning_starved,
+                              finish_reason=res.finish_reason or "")
     finally:
         live.note_done(st)
 
