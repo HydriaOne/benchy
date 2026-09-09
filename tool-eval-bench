@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
+export BENCH_MAX_TOKENS="${BENCH_MAX_TOKENS:-8192}"
+export BENCH_TOOL_MAX_TOKENS="${BENCH_TOOL_MAX_TOKENS:-8192}"
 exec uv run --frozen python -m benchmark.main "$@"

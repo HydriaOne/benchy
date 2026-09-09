@@ -109,8 +109,8 @@ Default target: `http://192.168.1.5:8888`. Both the **model** and the **serving 
 | `--model` | auto-detect from `/v1/models` | model id |
 | `--eval` | `all` | evaluation suites: `all`, `aa-index`, `core`, or comma-separated (`tool,ifeval,gsm8k,gpqa,humaneval,critpt,hle,banking,gdpval,omniscience,scicode,terminal,lcr`) |
 | `--concurrency` | 8 | concurrent streams for primary tier |
-| `--max-tokens` | 4096 | throughput generation token cap |
-| `--tool-max-tokens` | 4096 | per-turn intelligence suite token cap |
+| `--max-tokens` | 8192 | throughput generation token cap |
+| `--tool-max-tokens` | 8192 | per-turn intelligence suite token cap |
 | `--scenarios` | 0 (all) | scenario limit per suite |
 | `--repeats` | 3 | concurrent rounds; median reported |
 | `--seed` | 42 | harness RNG seed (workload is fixed at temperature 0) |
@@ -137,8 +137,8 @@ Default target: `http://192.168.1.5:8888`. Both the **model** and the **serving 
 | `BENCH_QUANT` | (auto-detect) | model quantization label (NVFP4, EXL3, FP8, AWQ, BF16, etc.) |
 | `BENCH_EVAL` | `all` | active eval suites: `all`, `aa-index`, `core`, or comma-separated (`tool,ifeval,gsm8k,gpqa,humaneval,critpt,hle,banking,gdpval,omniscience,scicode,terminal,lcr`) |
 | `BENCH_CONCURRENCY` | `8` | concurrent streams for the headline throughput metric |
-| `BENCH_MAX_TOKENS` | `4096` | throughput generation token cap |
-| `BENCH_TOOL_MAX_TOKENS` | `4096` | output-token cap per intelligence test problem/turn |
+| `BENCH_MAX_TOKENS` | `8192` | throughput generation token cap |
+| `BENCH_TOOL_MAX_TOKENS` | `8192` | output-token cap per intelligence test problem/turn |
 | `BENCH_SCENARIOS` | `0` (= all) | limit number of scenarios per suite |
 | `BENCH_REPEATS` | `3` | concurrent-throughput rounds; the median is reported (stability) |
 | `BENCH_SYSTEM_PROMPT` | (none) | prepended system message to every request |
