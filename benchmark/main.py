@@ -721,6 +721,7 @@ async def _run_banking_scenario(client, tracker, live, cfg, sc) -> ScenarioResul
                                       reasoning_tokens=tot_reasoning,
                                       reasoning_starved=st.reasoning_starved,
                                       finish_reason=res.finish_reason or "")
+            calls = [{"name": tc.name, "arguments": parse_args(tc.arguments)} for tc in res.tool_calls]
             if turn == 0:
                 first_calls = calls
             assistant = {"role": "assistant", "content": res.content or ""}
@@ -915,6 +916,7 @@ async def _run_terminal_scenario(client, tracker, live, cfg, sc) -> ScenarioResu
                                       reasoning_tokens=tot_reasoning,
                                       reasoning_starved=st.reasoning_starved,
                                       finish_reason=res.finish_reason or "")
+            calls = [{"name": tc.name, "arguments": parse_args(tc.arguments)} for tc in res.tool_calls]
             if turn == 0:
                 first_calls = calls
             assistant = {"role": "assistant", "content": res.content or ""}
