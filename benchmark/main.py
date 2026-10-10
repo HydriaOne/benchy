@@ -59,7 +59,7 @@ from .scenarios import (
     execute_terminal_tool,
     execute_tool,
 )
-from .sglang_client import ChatClient, extract_quantization_from_text
+from .client import ChatClient, extract_quantization_from_text
 
 DEFAULT_BASE_URL = "http://192.168.1.5:8888"
 
@@ -1040,6 +1040,9 @@ def _save_report_md(
     dev_clean = _sanitize_name(cfg.device)
     model_clean = _sanitize_name(cfg.model or "unknown-model")
     filename = f"{dev_clean}-{model_clean}.md"
+    quant_clean = _sanitize_name(cfg.resolved_quant)
+    if quant_clean and quant_clean.lower() not in ("auto", "na", "n-a") and quant_clean.lower() not in model_clean.lower():
+        filename = f"{dev_clean}-{model_clean}-{quant_clean}.md"
     filepath = os.path.join(cfg.results_dir, filename)
 
     now_utc = datetime.now(timezone.utc)
@@ -1339,11 +1342,23 @@ def _parse_frontmatter(content: str) -> dict | None:
     return data
 
 
+def _short_quant(q: str) -> str:
+    if q.upper() == "INT4-AUTOROUND":
+        return "INT4-Auto"
+    return q
+
+
 def _format_quant(m: dict) -> str:
     raw = m.get("quant")
-    if raw:
-        return str(raw).strip()[:8]
-    return _detect_quant(m.get("model"))[:8]
+    q = str(raw).strip() if raw else _detect_quant(m.get("model"))
+    return _short_quant(q)[:10]
+
+
+def _format_device(m: dict) -> str:
+    d = str(m.get("device") or "unknown")
+    if d.upper() == "DGX-SPARK":
+        return "Spark"
+    return d[:12]
 
 
 def _format_thinking(m: dict) -> str:
@@ -1432,12 +1447,12 @@ def _print_leaderboard(results_dir: str, concurrency: int = 8) -> None:
     print("=" * 143)
     print("Top 3 Smartest Models (Composite Intelligence & Artificial Analysis Index)")
     print("=" * 143)
-    print(f" {'#':<3} {'Model':<22} {'Engine':<10} {'Device':<12} {'Quant':<8} {'Composite':<11} {'AA-Index':<10} {'Q/Time':<8} {'Tool Acc':<10} {'GPQA':<8} {'HLE':<8} {'Thinking':<8} {'Tokens'}")
-    print(f" {'-':<3} {'-'*22:<22} {'-'*10:<10} {'-'*12:<12} {'-'*8:<8} {'-'*11:<11} {'-'*10:<10} {'-'*8:<8} {'-'*10:<10} {'-'*8:<8} {'-'*8:<8} {'-'*8:<8} {'-'*6}")
+    print(f" {'#':<3} {'Model':<22} {'Engine':<10} {'Device':<12} {'Quant':<10} {'Composite':<11} {'AA-Index':<10} {'Q/Time':<8} {'Tool Acc':<10} {'GPQA':<8} {'HLE':<8} {'Thinking':<8} {'Tokens'}")
+    print(f" {'-':<3} {'-'*22:<22} {'-'*10:<10} {'-'*12:<12} {'-'*10:<10} {'-'*11:<11} {'-'*10:<10} {'-'*8:<8} {'-'*10:<10} {'-'*8:<8} {'-'*8:<8} {'-'*8:<8} {'-'*6}")
     for i, m in enumerate(smartest, 1):
         model_str = str(m.get("model", "unknown"))[:22]
         eng_str = str(m.get("engine", "unknown"))[:10]
-        dev_str = str(m.get("device", "unknown"))[:12]
+        dev_str = _format_device(m)
         q_str = _format_quant(m)
         th_str = _format_thinking(m)
         raw_comp = m.get("smart_composite_score")
@@ -1449,17 +1464,17 @@ def _print_leaderboard(results_dir: str, concurrency: int = 8) -> None:
         gpqa_acc = f"{float(m['gpqa_accuracy']) * 100:.1f}%" if m.get("gpqa_accuracy") is not None else "N/A"
         hle_acc = f"{float(m['hle_accuracy']) * 100:.1f}%" if m.get("hle_accuracy") is not None else "N/A"
         tok_str = _fmt_tokens(m.get("total_tokens"))
-        print(f" {i:<3} {model_str:<22} {eng_str:<10} {dev_str:<12} {q_str:<8} {comp_val:<11} {aa_val:<10} {q_time_val:<8} {tool_acc:<10} {gpqa_acc:<8} {hle_acc:<8} {th_str:<8} {tok_str}")
+        print(f" {i:<3} {model_str:<22} {eng_str:<10} {dev_str:<12} {q_str:<10} {comp_val:<11} {aa_val:<10} {q_time_val:<8} {tool_acc:<10} {gpqa_acc:<8} {hle_acc:<8} {th_str:<8} {tok_str}")
     print()
     print("=" * 143)
     print("Top 3 Fastest Models (Generation Throughput: 8-Conc / 4-Conc / Single)")
     print("=" * 143)
-    print(f" {'#':<3} {'Model':<22} {'Engine':<10} {'Device':<12} {'Quant':<8} {'8-Conc t/s':<13} {'4-Conc t/s':<13} {'Single t/s':<13} {'Composite':<11} {'AA-Index':<10} {'Q/Time':<8} {'Thinking':<8} {'Tokens'}")
-    print(f" {'-':<3} {'-'*22:<22} {'-'*10:<10} {'-'*12:<12} {'-'*8:<8} {'-'*13:<13} {'-'*13:<13} {'-'*13:<13} {'-'*11:<11} {'-'*10:<10} {'-'*8:<8} {'-'*8:<8} {'-'*6}")
+    print(f" {'#':<3} {'Model':<22} {'Engine':<10} {'Device':<12} {'Quant':<10} {'8-Conc t/s':<13} {'4-Conc t/s':<13} {'Single t/s':<13} {'Composite':<11} {'AA-Index':<10} {'Q/Time':<8} {'Thinking':<8} {'Tokens'}")
+    print(f" {'-':<3} {'-'*22:<22} {'-'*10:<10} {'-'*12:<12} {'-'*10:<10} {'-'*13:<13} {'-'*13:<13} {'-'*13:<13} {'-'*11:<11} {'-'*10:<10} {'-'*8:<8} {'-'*8:<8} {'-'*6}")
     for i, m in enumerate(fastest, 1):
         model_str = str(m.get("model", "unknown"))[:22]
         eng_str = str(m.get("engine", "unknown"))[:10]
-        dev_str = str(m.get("device", "unknown"))[:12]
+        dev_str = _format_device(m)
         q_str = _format_quant(m)
         th_str = _format_thinking(m)
         c8_val = m.get("conc8_tps") or m.get("tokens_per_second")
@@ -1474,7 +1489,7 @@ def _print_leaderboard(results_dir: str, concurrency: int = 8) -> None:
         aa_val = f"{float(raw_aa) * 100:.1f}%" if raw_aa is not None else "N/A"
         q_time_val = f"{float(m['quality_per_time']):.1f} pts" if m.get("quality_per_time") is not None else "N/A"
         tok_str = _fmt_tokens(m.get("total_tokens"))
-        print(f" {i:<3} {model_str:<22} {eng_str:<10} {dev_str:<12} {q_str:<8} {c8_str:<13} {c4_str:<13} {s_str:<13} {comp_val:<11} {aa_val:<10} {q_time_val:<8} {th_str:<8} {tok_str}")
+        print(f" {i:<3} {model_str:<22} {eng_str:<10} {dev_str:<12} {q_str:<10} {c8_str:<13} {c4_str:<13} {s_str:<13} {comp_val:<11} {aa_val:<10} {q_time_val:<8} {th_str:<8} {tok_str}")
     print("=" * 143)
 
     def _find_champion(keys: list[str], detail_formatters: list[tuple[str, str]], mode: str = "pure_accuracy") -> str | None:
@@ -1512,7 +1527,7 @@ def _print_leaderboard(results_dir: str, concurrency: int = 8) -> None:
         m_name = str(best_model.get("model", "unknown"))[:22]
         eng = str(best_model.get("engine", "unknown"))[:10]
         q = _format_quant(best_model)
-        return f"{m_name:<22} [{eng:<8} {q:<6}] — {' • '.join(details)}"
+        return f"{m_name:<22} [{eng:<10} {q:<10}] — {' • '.join(details)}"
 
     agentic_champ = _find_champion(["tool_call_accuracy", "banking_accuracy", "terminal_accuracy"], [("tool_call_accuracy", "Tool Acc"), ("banking_accuracy", "Banking"), ("terminal_accuracy", "Terminal")], mode="agentic_speed")
     science_champ = _find_champion(["gpqa_accuracy", "critpt_accuracy", "gsm8k_accuracy"], [("critpt_accuracy", "CritPt"), ("gpqa_accuracy", "GPQA"), ("gsm8k_accuracy", "AIME")], mode="pure_accuracy")

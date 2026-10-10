@@ -1,7 +1,7 @@
 [project]
 name = "agentic-benchmark"
 version = "0.1.0"
-description = "Tokens/sec + agentic tool-calling benchmark for OpenAI-compatible (SGLang) endpoints"
+description = "Tokens/sec + agentic tool-calling benchmark for OpenAI-compatible endpoints"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"

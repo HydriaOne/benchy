@@ -1,4 +1,4 @@
-"""Async OpenAI-compatible streaming client tuned for SGLang, vLLM, MLX, llama.cpp, Ollama, LM Studio.
+"""Async OpenAI-compatible streaming client for inference engines (TensorFold, vLLM, SGLang, MLX, llama.cpp, Ollama, LM Studio).
 
 Streams `reasoning_content` deltas, standard tool-call argument
 fragments, and usage (completion_tokens, prompt_tokens, reasoning_tokens).
@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
+import subprocess
+import urllib.parse
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -42,6 +45,8 @@ def extract_quantization_from_text(text: str | None) -> str | None:
         return None
     s = str(text).lower()
 
+    if "int4-autoround" in s or "autoround" in s:
+        return "INT4-AutoRound"
     if "nvfp4" in s:
         return "NVFP4"
     if "mxfp4" in s:
@@ -143,6 +148,8 @@ class ChatClient:
             _probe("/api/version"),
             _probe("/api/tags"),
             _probe("/info"),
+            _probe("/metrics"),
+            _probe("/health"),
         )
         probe_map = {p: r for p, r in probes if r is not None and r.status_code == 200}
 
@@ -159,6 +166,56 @@ class ChatClient:
                                 quant_hints.append(str(j[k]))
             except Exception:
                 pass
+        # If quantization was not found in HTTP metadata, try inspecting the server process command-line
+        # (either on localhost or on the remote host via SSH if accessible)
+        if not any(extract_quantization_from_text(h) for h in quant_hints):
+            try:
+                parsed_url = urllib.parse.urlsplit(self.base_url)
+                target_host = parsed_url.hostname or "127.0.0.1"
+                port_str = str(parsed_url.port or 80)
+                proc_lines: list[str] = []
+
+                if target_host in ("127.0.0.1", "localhost", "::1", "0.0.0.0"):
+                    res = subprocess.run(
+                        ["ps", "-eo", "args"],
+                        capture_output=True,
+                        text=True,
+                        timeout=2.0,
+                    )
+                    if res.returncode == 0:
+                        proc_lines = res.stdout.splitlines()
+                else:
+                    # Resolve SSH host alias if configured in ~/.ssh/config
+                    ssh_host = target_host
+                    ssh_cfg = os.path.expanduser("~/.ssh/config")
+                    if os.path.isfile(ssh_cfg):
+                        try:
+                            with open(ssh_cfg, "r", encoding="utf-8") as f:
+                                cur_h = None
+                                for line in f:
+                                    line = line.strip()
+                                    if line.lower().startswith("host "):
+                                        cur_h = line.split()[1]
+                                    elif cur_h and line.lower().startswith("hostname "):
+                                        if line.split()[1] == target_host:
+                                            ssh_host = cur_h
+                                            break
+                        except Exception:
+                            pass
+                    res = subprocess.run(
+                        ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=2", ssh_host, "ps -eo args"],
+                        capture_output=True,
+                        text=True,
+                        timeout=3.0,
+                    )
+                    if res.returncode == 0:
+                        proc_lines = res.stdout.splitlines()
+
+                for pline in proc_lines:
+                    if port_str in pline or any(eng_term in pline.lower() for eng_term in ("tensorfold", "vllm", "sglang", "llama-server")):
+                        quant_hints.append(pline)
+            except Exception:
+                pass
 
         # Detect quantization from all gathered hints
         detected_quant = None
@@ -167,11 +224,21 @@ class ChatClient:
             if q:
                 detected_quant = q
                 break
+        # Check server headers from probe responses
+        has_tensorfold_header = any(
+            "tensorfold" in r.headers.get("server", "").lower()
+            for r in probe_map.values()
+        )
+        has_tensorfold_metrics = (
+            "/metrics" in probe_map and "tensorfold:" in probe_map["/metrics"].text.lower()
+        )
 
         # Detect engine
         engine = "OpenAI-Compatible"
 
-        if "mlx" in owned_by_set or has_mlx:
+        if "tensorfold" in owned_by_set or has_tensorfold_header or has_tensorfold_metrics:
+            engine = "TensorFold"
+        elif "mlx" in owned_by_set or has_mlx:
             engine = "MLX (mlx-lm)"
         elif "vllm" in owned_by_set:
             engine = "vLLM"
@@ -211,7 +278,6 @@ class ChatClient:
             engine = "llama.cpp (GGUF)"
         elif has_mlx:
             engine = "MLX (mlx-lm)"
-
         return engine, detected_quant
 
     async def stream(
