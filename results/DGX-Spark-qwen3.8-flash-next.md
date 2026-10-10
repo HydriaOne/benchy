@@ -1,5 +1,5 @@
 ---
-model: "qwen3.8-flash-next"
+model: "Qwen3.8-flash-next"
 device: "DGX-Spark"
 engine: "vLLM"
 quant: "NVFP4"
