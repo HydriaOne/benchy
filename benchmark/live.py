@@ -40,6 +40,7 @@ class ReqState:
     error: str = ""
     trace: str = ""
     reasoning_starved: bool = False
+    retried: bool = False
 
 class Tracker:
     def __init__(self) -> None:

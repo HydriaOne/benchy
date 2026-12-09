@@ -10,7 +10,7 @@ A high-performance benchmark harness for **any OpenAI-compatible API** (local, s
 - **TGI**, **Aphrodite Engine**, **TensorRT-LLM**
 - **LiteLLM** proxies or authenticated cloud gateways
 
-Measures **3-Tier Generation Throughput (tokens/sec)** (`Single (1x)`, `4-Concurrent (4x)`, and `8-Concurrent (8x)`), **Composite Intelligence Score**, and the full **Artificial Analysis Intelligence Index (AA-Index)** across 9 frontier evaluations:
+Measures **3-Tier Generation Throughput (tokens/sec)** (`Single (1x)`, `4-Concurrent (4x)`, and `8-Concurrent (8x)`), **Composite Intelligence Score**, **Quality/Time Efficiency**, and the full **Artificial Analysis Intelligence Index (AA-Index)** across 9 frontier evaluations:
 
 1. **Tool Calling & Agentic Evaluation** (BFCL simple, parallel, complex schemas, distractor tools, no-tool restraint + $\tau$-bench / GAIA Level 2 multi-turn 4-step dependency chains & stateful rollback)
 2. **Instruction Following** (Google IFEval Hard with 3–4 simultaneous negative/structural/format orthogonal constraints)
@@ -46,7 +46,7 @@ uv sync
 #    scrolling trace of the model's actual streamed thinking and [TOOL] calls.
 ```
 
-Default target: `http://192.168.1.5:8888`. Both the **model** and the **serving engine** (TensorFold, vLLM, SGLang, MLX, llama.cpp / GGUF, Ollama, LM Studio, TGI, LiteLLM) are **auto-detected** from the endpoint (via `/v1/models` `owned_by`, engine-specific probe endpoints `/metrics`, `/version`, `/props`, `/get_server_info`, `/slots`, and `Server:` response headers). The model's **quantization** (NVFP4, INT4-AutoRound, MXFP4, FP8, EXL2/EXL3, AWQ, GPTQ, GGUF `Qx_*`, BF16, FP16, …) is likewise auto-detected — from `/v1/models` metadata, quantization labels embedded in model ids/paths, and, as a fallback, the serving process command-line (inspected locally via `ps` or over SSH using the host alias from `~/.ssh/config`). Override with `--model` / `--engine` / `--quant` (or `BENCH_MODEL` / `BENCH_ENGINE` / `BENCH_QUANT`). Hardware device label defaults to `DGX-Spark` on Linux and auto-detects your Apple chip (e.g. `M4-Max`, `M3-Pro`) on macOS.
+Default target: `http://192.168.1.5:8888`. Both the **model** and the **serving engine** (TensorFold, vLLM, SGLang, MLX, llama.cpp / GGUF, Ollama, LM Studio, TGI, LiteLLM) are **auto-detected** from the endpoint (via `/v1/models` `owned_by`, engine-specific probe endpoints `/metrics`, `/version`, `/props`, `/get_server_info`, `/slots`, and `Server:` response headers). The model's **quantization** (NVFP4, INT4-AutoRound, MXFP4, FP8, EXL2/EXL3 incl. bits-per-weight variants like `EXL3-2.5bpw`, AWQ, GPTQ, GGUF `Qx_*`, BF16, FP16, …) is likewise auto-detected, from **tiered hint sources** — explicit `/v1/models` metadata first, then the serving process command-line and container bind mounts (resolved locally via `ps` or over SSH using the host alias from `~/.ssh/config` and `docker inspect`), then generic HTTP probe bodies. Serving-precision noise such as `--kv-cache fp8` / `kv_cache_dtype` / `--dtype` is stripped before matching, so the KV-cache dtype can never be misreported as the weight quantization. Override with `--model` / `--engine` / `--quant` (or `BENCH_MODEL` / `BENCH_ENGINE` / `BENCH_QUANT`) if detection is ambiguous. Hardware device label defaults to `DGX-Spark` on Linux and auto-detects your Apple chip (e.g. `M4-Max`, `M3-Pro`) on macOS.
 
 > **Hardware Tip (DGX Spark / GB10):** If your benchmark numbers on a GB10 machine are ~2–2.5× lower than reported here, your GPU is likely in a known PMIC throttling state ("powercreep"). See [Hardware Health & Known DGX Spark Bug](#hardware-health-dgx-spark-normal-vs-powercreep-known-dgx-spark-bug) below.
 
@@ -117,6 +117,7 @@ Default target: `http://192.168.1.5:8888`. Both the **model** and the **serving 
 | `--thinking` | `auto` | thinking / reasoning mode: `off`, `low`, `medium`, `high`, `xhigh`, `auto` |
 | `--no-thinking` | (off) | disable reasoning (alias for `--thinking off`) |
 | `--reasoning-effort` | none | reasoning effort level (alias for `--thinking`) |
+| `--retry-starved` | on | re-run a scenario once with an answer-first directive when it loops inside `<think>`; disable with `--no-retry-starved` |
 | `--system-prompt` | none | prepended system message |
 | `--sweep` | off | report 1/2/4/8/16 scaling curve |
 | `--temperature` | 0.0 | sampling temperature |
@@ -143,6 +144,7 @@ Default target: `http://192.168.1.5:8888`. Both the **model** and the **serving 
 | `BENCH_REPEATS` | `3` | concurrent-throughput rounds; the median is reported (stability) |
 | `BENCH_SYSTEM_PROMPT` | (none) | prepended system message to every request |
 | `BENCH_THINKING` | `auto` | thinking level: `off`, `low`, `medium`, `high`, `xhigh`, `auto` (`BENCH_ENABLE_THINKING` also supported) |
+| `BENCH_STARVATION_RETRY` | `on` | answer-first retry for reasoning-loop scenarios (set `0` to disable) |
 | `BENCH_SEED` | `42` | harness RNG seed (workload is fixed at temperature 0) |
 | `BENCH_NO_RECORD` | `off` | do not save result report to `results/` markdown file |
 
@@ -186,34 +188,34 @@ Printed as `METRIC name=value` lines on stdout (consumed by automation); a human
 After each benchmark run:
 1. **Result Markdown File**: Automatically saved to `results/<device>-<model>-<quant>.md` — the auto-detected (or overridden) quantization is appended to the filename so runs of the same model at different quants never collide (e.g. `results/DGX-Spark-Qwen3.8-Flash-Next-INT4-AutoRound.md`). The quant suffix is skipped when it is `auto`/unknown or already contained in the model name (e.g. `results/DGX-Spark-ornith-1.5-35b-a3b-nvfp4.md`). Each file contains structured YAML frontmatter (incl. `total_tokens`, `input_tokens`, `output_tokens`), detailed performance tables, a per-phase **Token Consumption** breakdown, individual suite breakdowns, and CI metrics.
 2. **Terminal Leaderboard**: Scans all result files in `results/` and prints two live rankings plus **Domain Excellence Champions & Badges** comparing models side-by-side:
-   - **Top 3 Smartest Models** (ranked by Composite Intelligence Score & Artificial Analysis Index)
+   - **Top 3 Smartest Models** (ranked by Composite Intelligence Score at 70% and Quality/Time Efficiency at 30%, with AA-Index as tiebreaker)
    - **Top 3 Fastest Models** (ranked by generation throughput: 8-Conc / 4-Conc / Single)
    - **Domain Excellence Champions & Badges** (Agentic, Science/Physics, Frontier Reasoning, Coding, Speed, and Quality/Time)
 
 ```
 ===============================================================================================================================================
-Top 3 Smartest Models (Composite Intelligence & Artificial Analysis Index)
+Top 3 Smartest Models (Composite Intelligence & Quality/Time Efficiency, AA-Index tiebreak)
 ===============================================================================================================================================
- #   Model                  Engine     Device       Quant      Composite   AA-Index   Q/Time   Tool Acc   GPQA     HLE      Thinking Tokens
+ #   Model                  Engine     Device       Quant        Composite   AA-Index   Q/Time   Tool Acc   GPQA     HLE      Thinking Tokens
  -   ---------------------- ---------- ------------ ---------- ----------- ---------- -------- ---------- -------- -------- -------- ------
- 1   Qwen3.8-flash-next     vLLM       Spark        NVFP4      90.7%       89.6%      60.1 pts 89.7%      100.0%   80.0%    medium   179.8k
- 2   deepseek-v4-flash-0731 vLLM       Spark        EXL3       88.6%       89.8%      49.7 pts 93.1%      91.7%    90.0%    auto     152.0k
- 3   Qwen3.8-Flash-Next     TensorFold Spark        INT4-Auto  88.0%       87.5%      84.1 pts 89.7%      100.0%   80.0%    medium   174.3k
+ 1   GLM-5.3-Flash          TensorFold Spark        EXL3-2.5bpw  89.8%       91.6%      82.3 pts 93.1%      100.0%   90.0%    medium   116.7k
+ 2   Qwen3.8-Flash-Next     TensorFold Spark        NVFP4        89.5%       87.4%      76.7 pts 93.1%      100.0%   80.0%    medium   173.5k
+ 3   Qwen3.8-Flash-Next     TensorFold Spark        FP4          89.8%       88.0%      70.3 pts 93.1%      100.0%   80.0%    medium   184.3k
 
 ===============================================================================================================================================
 Top 3 Fastest Models (Generation Throughput: 8-Conc / 4-Conc / Single)
 ===============================================================================================================================================
- #   Model                  Engine     Device       Quant      8-Conc t/s    4-Conc t/s    Single t/s    Composite   AA-Index   Q/Time   Thinking Tokens
+ #   Model                  Engine     Device       Quant        8-Conc t/s    4-Conc t/s    Single t/s    Composite   AA-Index   Q/Time   Thinking Tokens
  -   ---------------------- ---------- ------------ ---------- ------------- ------------- ------------- ----------- ---------- -------- -------- ------
- 1   Nemo-3.5-Lightning     SGLang     Spark        NVFP4      311.0 tok/s   214.9 tok/s   120.4 tok/s   71.3%       80.6%      74.1 pts auto     208.4k
- 2   ornith-1.5-35b-a3b-nvf vLLM       Spark        NVFP4      260.8 tok/s   176.5 tok/s   93.9 tok/s    80.8%       80.8%      86.8 pts auto     180.1k
- 3   Qwen3.8-Flash-Next     TensorFold Spark        INT4-Auto  217.3 tok/s   156.9 tok/s   76.7 tok/s    88.0%       87.5%      84.1 pts medium   174.3k
+ 1   Nemo-3.5-Lightning     SGLang     Spark        NVFP4        311.0 tok/s   214.9 tok/s   120.4 tok/s   71.3%       80.6%      74.1 pts auto     208.4k
+ 2   ornith-1.5-35b-a3b-nvf vLLM       Spark        NVFP4        260.8 tok/s   176.5 tok/s   93.9 tok/s    80.8%       80.8%      86.8 pts auto     180.1k
+ 3   Qwen3.8-Flash-Next     TensorFold Spark        INT4-Auto    250.4 tok/s   147.9 tok/s   76.9 tok/s    83.7%       80.2%      56.0 pts auto     226.8k
 ===============================================================================================================================================
 
 ===============================================================================================================================================
 Domain Excellence Champions & Badges
 ===============================================================================================================================================
- • [Agentic & Banking Master] : Qwen3.8-Flash-Next     [TensorFold INT4-Auto ] — 89.7% Tool Acc • 100.0% Banking • 66.7% Terminal
+ • [Agentic & Banking Master] : Qwen3.8-Flash-Next     [TensorFold INT4-Auto ] — 100.0% Tool Acc • 100.0% Banking • 66.7% Terminal
  • [Science & Physics Leader] : Qwen3.8-flash-next     [vLLM       NVFP4     ] — 100.0% CritPt • 100.0% GPQA • 83.3% AIME
  • [Frontier PhD Reasoning]   : deepseek-v4-flash-0731 [vLLM       EXL3      ] — 100.0% IFEval • 100.0% GDPval • 90.0% HLE
  • [Code Intelligence Leader] : Qwen3.8-flash-next     [vLLM       NVFP4     ] — 100.0% HumanEval+ • 100.0% SciCode
@@ -230,18 +232,21 @@ The top-3 boards above only display the strongest entries. Every completed bench
 | Model | Engine | Quant | 8-Conc tok/s | Composite | AA-Index | Q/Time | Tool Acc | Total Tokens |
 |---|---|---|---|---|---|---|---|---|
 | Qwen3.8-flash-next | vLLM | NVFP4 | 97.6 | 90.7% | 89.6% | 60.1 pts | 89.7% | 179.8k |
+| Qwen3.8-Flash-Next | TensorFold | FP4 | 150.7 | 89.8% | 88.0% | 70.3 pts | 93.1% | 184.3k |
+| GLM-5.3-Flash | TensorFold | EXL3-2.5bpw | 104.8 | 89.8% | 91.6% | 82.3 pts | 93.1% | 116.7k |
+| Qwen3.8-Flash-Next | TensorFold | NVFP4 | 154.7 | 89.5% | 87.4% | 76.7 pts | 93.1% | 173.5k |
 | deepseek-v4-flash-0731 | vLLM | EXL3 | 34.3 | 88.6% | 89.8% | 49.7 pts | 93.1% | 152.0k |
-| Qwen3.8-Flash-Next | TensorFold | INT4-AutoRound | 217.3 | 88.0% | 87.5% | 84.1 pts | 89.7% | 174.3k |
 | Qwen 3.8 Flash Next ABL | vLLM | NVFP4 | 113.4 | 85.5% | 87.6% | 63.7 pts | 89.7% | 173.9k |
-| qwen3.8-27b-sglang | SGLang | NVFP4 | 136.2 | 81.0% | 78.9% | 71.0 pts | 93.1% | 165.5k |
+| Qwen3.8-Flash-Next | TensorFold | INT4-AutoRound | 250.4 | 83.7% | 80.2% | 56.0 pts | 100.0% | 226.8k |
 | Ling-3.0-flash-int4 | SGLang | INT4 | 159.5 | 81.0% | 88.1% | 75.3 pts | 93.1% | 172.0k |
+| qwen3.8-27b-sglang | SGLang | NVFP4 | 136.2 | 81.0% | 78.9% | 71.0 pts | 93.1% | 165.5k |
 | ornith-1.5-35b-a3b-nvfp4 | vLLM | NVFP4 | 260.8 | 80.8% | 80.8% | 86.8 pts | 89.7% | 180.1k |
 | Nemo-3.5-Lightning | SGLang | NVFP4 | 311.0 | 71.3% | 80.6% | 74.1 pts | 69.0% | 208.4k |
-| RED-SNOW-5.3-FLASH-EXL3 | llama.cpp | EXL3 | 37.0 | 67.2% | 67.9% | 31.2 pts | 96.5% | 173.8k |
+| RED-SNOW-5.3-FLASH-EXL3 | llama.cpp | EXL3 | 38.3 | 70.1% | 66.4% | 32.3 pts | 96.6% | 179.2k |
 
 
 > **Comparison highlight — `Qwen3.8-Flash-Next` (TensorFold / INT4-AutoRound) vs `RED-SNOW-5.3-FLASH-EXL3` (llama.cpp / EXL3):**
-> TensorFold serves the Qwen model at **5.9×** the 8-concurrent throughput (217.3 vs 37.0 tok/s), **2.4×** single-stream, and **67×** better TTFT (0.8 s vs 53.1 s), finishing the full 13-suite run in 10m47s vs 45m56s. llama.cpp shows no batching benefit (single 31.8 → 8× only 37.0 tok/s) while TensorFold scales 76.7 → 217.3. RED-SNOW is nonetheless the **strongest pure tool-caller** (28/29 BFCL, 100% multi-turn chains, beating the Qwen entry's 26/29) and ties at Banking/LCR/Omniscience. Its 21-point composite gap is inflated by format-compliance failures (`no choice extracted`, `invalid JSON`, missing answer tags — zero reasoning tokens emitted under `thinking: auto`), so its raw knowledge is likely better than the score indicates.
+> TensorFold serves the Qwen model at **6.5×** the 8-concurrent throughput (250.4 vs 38.3 tok/s), **2.4×** single-stream, and **113×** better TTFT (0.46 s vs 51.2 s), finishing the full 13-suite run in 18m48s vs 45m26s. llama.cpp shows no batching benefit (single 31.5 → 8× only 38.3 tok/s) while TensorFold scales 76.9 → 250.4. RED-SNOW is nonetheless the **strongest pure tool-caller** among the llama.cpp entries (28/29 BFCL, 100% multi-turn chains) and ties at Banking/LCR/Omniscience. Its 19-point composite gap is inflated by format-compliance failures (`no choice extracted`, `invalid JSON`, missing answer tags — zero reasoning tokens emitted under `thinking: auto`), so its raw knowledge is likely better than the score indicates.
 
 ---
 

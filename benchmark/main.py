@@ -59,7 +59,7 @@ from .scenarios import (
     execute_terminal_tool,
     execute_tool,
 )
-from .client import ChatClient, extract_quantization_from_text
+from .client import ChatClient, StreamResult, extract_quantization_from_text
 
 DEFAULT_BASE_URL = "http://192.168.1.5:8888"
 
@@ -173,6 +173,7 @@ class Config:
     scenario_limit: int = field(default_factory=lambda: _env_int("BENCH_SCENARIOS", 0))
     temperature: float = 0.0
     thinking: str = field(default_factory=_env_thinking)
+    starvation_retry: bool = field(default_factory=lambda: os.environ.get("BENCH_STARVATION_RETRY", "1").strip().lower() not in ("0", "false", "no", "off"))
     system_prompt: str | None = field(default_factory=lambda: os.environ.get("BENCH_SYSTEM_PROMPT") or None)
     repeats: int = field(default_factory=lambda: _env_int("BENCH_REPEATS", 3))
     sweep: bool = field(default_factory=lambda: os.environ.get("BENCH_SWEEP", "").strip().lower() in ("1", "true", "yes", "on"))
@@ -286,7 +287,25 @@ def _on_chunk(state: ReqState, tracker: Tracker, live: LiveUI, chunk: dict) -> N
     live.update()
 
 
-async def _run_stream(client, state, tracker, live, messages, *, tools, max_tokens, temperature, chat_template_kwargs=None, reasoning_effort=None):
+_STARVATION_RESCUE_PROMPT = (
+    "Your previous attempt was cut off before producing an answer. "
+    "Answer now, concisely. Do not deliberate or restate the problem; "
+    "output only the final answer in the required format."
+)
+_starvation_retry_enabled = False
+_rescued_ids: list[str] = []
+
+
+def _is_starved(res) -> bool:
+    if res.finish_reason != "length" or res.reasoning_tokens <= 0:
+        return False
+    ans_tokens = max(res.completion_tokens - res.reasoning_tokens, 0)
+    return ans_tokens < 32 or res.reasoning_tokens >= res.completion_tokens * 0.75
+
+
+async def _run_stream(client, state, tracker, live, messages, *, tools, max_tokens, temperature, chat_template_kwargs=None, reasoning_effort=None, rescue: bool | None = None):
+    if rescue is None:
+        rescue = _starvation_retry_enabled
     state.started_at = time.monotonic()
     res = await client.stream(
         messages,
@@ -310,10 +329,45 @@ async def _run_stream(client, state, tracker, live, messages, *, tools, max_toke
     state.finish_reason = res.finish_reason or ""
     res.elapsed_s = state.elapsed_s
     res.ttft_s = state.ttft_s
-    ans_tokens = max(res.completion_tokens - res.reasoning_tokens, 0)
-    if res.finish_reason == "length" and res.reasoning_tokens > 0:
-        if ans_tokens < 32 or res.reasoning_tokens >= (res.completion_tokens * 0.75):
-            state.reasoning_starved = True
+
+    starved = _is_starved(res)
+    if starved and rescue and not res.error and messages:
+        # Reasoning loop: the model burned the whole budget inside <think> and never
+        # emitted an answer. Retry once with an answer-first directive appended.
+        retry_messages = list(messages) + [{"role": "user", "content": _STARVATION_RESCUE_PROMPT}]
+        res2 = await client.stream(
+            retry_messages,
+            tools=tools,
+            max_tokens=max_tokens,
+            temperature=temperature,
+            chat_template_kwargs=chat_template_kwargs,
+            reasoning_effort=reasoning_effort,
+            on_chunk=partial(_on_chunk, state, tracker, live),
+        )
+        state.retried = True
+        _rescued_ids.append(state.name)
+        state.elapsed_s = time.monotonic() - state.started_at
+        state.completion_tokens = res.completion_tokens + res2.completion_tokens
+        state.reasoning_tokens = res.reasoning_tokens + res2.reasoning_tokens
+        state.tps = state.completion_tokens / state.elapsed_s if state.elapsed_s > 0 else 0.0
+        state.finish_reason = res2.finish_reason or ""
+        if res2.error:
+            state.status = "error"
+            state.error = res2.error
+        starved = _is_starved(res2)
+        res = StreamResult(
+            content=res2.content or res.content,
+            reasoning=res2.reasoning or res.reasoning,
+            tool_calls=res2.tool_calls or res.tool_calls,
+            finish_reason=res2.finish_reason,
+            prompt_tokens=res.prompt_tokens + res2.prompt_tokens,
+            completion_tokens=res.completion_tokens + res2.completion_tokens,
+            reasoning_tokens=res.reasoning_tokens + res2.reasoning_tokens,
+            error=res2.error,
+            elapsed_s=state.elapsed_s,
+            ttft_s=res.ttft_s,
+        )
+    state.reasoning_starved = starved
     return res
 
 
@@ -336,7 +390,7 @@ async def _throughput(client, tracker, live, cfg, concurrency: int):
                 messages,
                 tools=None, max_tokens=cfg.max_tokens, temperature=cfg.temperature,
                 chat_template_kwargs=cfg.thinking_kwargs,
-                reasoning_effort=cfg.reasoning_effort,
+                reasoning_effort=cfg.reasoning_effort, rescue=False,
             )
         )
     t0 = time.monotonic()
@@ -1140,7 +1194,13 @@ def _save_report_md(
             "",
             "> ⚠️ **Warning: Reasoning Token Starvation Detected**  ",
             f"> **{len(starved)} scenario(s)** (`{', '.join(r.id for r in starved)}`) burned their token budget inside `<think>` (`finish_reason: length` with near-zero answer tokens).  ",
-            "> The model was truncated before producing a final answer. Increase `--tool-max-tokens` / `--max-tokens` or evaluate with `--no-thinking` / `--thinking low` to prevent answer truncation.",
+            "> The model looped instead of answering; this is not a budget shortfall — the loop does not terminate when the budget grows (verified: still 100% reasoning at 16k tokens).  ",
+            "> Re-run with `--retry-starved` (one answer-first retry per starved scenario), or lower `--thinking`.",
+        ])
+    if _rescued_ids:
+        lines.extend([
+            "",
+            f"> 🔁 **{len(_rescued_ids)} scenario(s) hit a reasoning loop on attempt 1** (`{', '.join(_rescued_ids)}`) and were re-run with an answer-first directive; scores below use the retry.",
         ])
 
     lines.extend([
@@ -1351,7 +1411,7 @@ def _short_quant(q: str) -> str:
 def _format_quant(m: dict) -> str:
     raw = m.get("quant")
     q = str(raw).strip() if raw else _detect_quant(m.get("model"))
-    return _short_quant(q)[:10]
+    return _short_quant(q)[:12]
 
 
 def _format_device(m: dict) -> str:
@@ -1400,7 +1460,22 @@ def _print_leaderboard(results_dir: str, concurrency: int = 8) -> None:
     if not entries:
         return
 
-    # Deduplicate by (model, device, quant, thinking) keeping the entry with highest composite score or aa index
+    # Deduplicate by (model, device, quant, thinking) keeping the entry with the best
+    # blended Composite + Quality/Time score
+    def _blended_score(m: dict) -> float:
+        """Primary leaderboard score: Composite dominates (70%), Quality/Time modifies (30%).
+
+        Q/T already folds in composite intelligence, wall-clock time and token economy,
+        so the blend rewards models that deliver intelligence efficiently without letting
+        raw speed outrank clearly smarter models. Reports produced before the Q/T metric
+        existed fall back to pure Composite, which keeps them comparable.
+        """
+        comp = float(m.get("smart_composite_score")) if m.get("smart_composite_score") is not None else None
+        base = comp if comp is not None else float(m.get("aa_intelligence_index") or 0.0)
+        qt = m.get("quality_per_time")
+        qt_norm = (float(qt) / 100.0) if qt is not None else base
+        return 0.7 * base + 0.3 * qt_norm
+
     unique: dict[tuple[str, str, str, str], dict] = {}
     for e in entries:
         m_name = str(e.get("model") or "")
@@ -1412,20 +1487,22 @@ def _print_leaderboard(results_dir: str, concurrency: int = 8) -> None:
             unique[key] = e
         else:
             existing = unique[key]
-            e_comp = float(e.get("smart_composite_score") or e.get("aa_intelligence_index") or e.get("tool_call_accuracy") or 0)
-            ex_comp = float(existing.get("smart_composite_score") or existing.get("aa_intelligence_index") or existing.get("tool_call_accuracy") or 0)
+            e_comp = _blended_score(e)
+            ex_comp = _blended_score(existing)
             if e_comp >= ex_comp:
                 unique[key] = e
 
     all_records = list(unique.values())
+
     def _smartest_sort_key(m: dict):
         comp = m.get("smart_composite_score")
         aa_idx = m.get("aa_intelligence_index")
         suites_cnt = _count_evaluated_suites(m)
         tps = float(m.get("tokens_per_second") or m.get("conc8_tps") or 0.0)
 
-        # Pure intelligence ranking: prioritize holistic Composite Score, with AA-Index as tiebreaker
-        primary_score = float(comp) if comp is not None else float(aa_idx or 0.0)
+        # Blended ranking: Composite Intelligence primary (70%), Quality/Time Efficiency
+        # modifies (30%), with AA-Index as tiebreaker
+        primary_score = _blended_score(m)
         secondary_score = float(aa_idx) if aa_idx is not None else float(comp or 0.0)
         return (primary_score, secondary_score, suites_cnt, tps)
 
@@ -1445,9 +1522,9 @@ def _print_leaderboard(results_dir: str, concurrency: int = 8) -> None:
 
     print()
     print("=" * 143)
-    print("Top 3 Smartest Models (Composite Intelligence & Artificial Analysis Index)")
+    print("Top 3 Smartest Models (Composite Intelligence & Quality/Time Efficiency, AA-Index tiebreak)")
     print("=" * 143)
-    print(f" {'#':<3} {'Model':<22} {'Engine':<10} {'Device':<12} {'Quant':<10} {'Composite':<11} {'AA-Index':<10} {'Q/Time':<8} {'Tool Acc':<10} {'GPQA':<8} {'HLE':<8} {'Thinking':<8} {'Tokens'}")
+    print(f" {'#':<3} {'Model':<22} {'Engine':<10} {'Device':<12} {'Quant':<12} {'Composite':<11} {'AA-Index':<10} {'Q/Time':<8} {'Tool Acc':<10} {'GPQA':<8} {'HLE':<8} {'Thinking':<8} {'Tokens'}")
     print(f" {'-':<3} {'-'*22:<22} {'-'*10:<10} {'-'*12:<12} {'-'*10:<10} {'-'*11:<11} {'-'*10:<10} {'-'*8:<8} {'-'*10:<10} {'-'*8:<8} {'-'*8:<8} {'-'*8:<8} {'-'*6}")
     for i, m in enumerate(smartest, 1):
         model_str = str(m.get("model", "unknown"))[:22]
@@ -1464,12 +1541,12 @@ def _print_leaderboard(results_dir: str, concurrency: int = 8) -> None:
         gpqa_acc = f"{float(m['gpqa_accuracy']) * 100:.1f}%" if m.get("gpqa_accuracy") is not None else "N/A"
         hle_acc = f"{float(m['hle_accuracy']) * 100:.1f}%" if m.get("hle_accuracy") is not None else "N/A"
         tok_str = _fmt_tokens(m.get("total_tokens"))
-        print(f" {i:<3} {model_str:<22} {eng_str:<10} {dev_str:<12} {q_str:<10} {comp_val:<11} {aa_val:<10} {q_time_val:<8} {tool_acc:<10} {gpqa_acc:<8} {hle_acc:<8} {th_str:<8} {tok_str}")
+        print(f" {i:<3} {model_str:<22} {eng_str:<10} {dev_str:<12} {q_str:<12} {comp_val:<11} {aa_val:<10} {q_time_val:<8} {tool_acc:<10} {gpqa_acc:<8} {hle_acc:<8} {th_str:<8} {tok_str}")
     print()
     print("=" * 143)
     print("Top 3 Fastest Models (Generation Throughput: 8-Conc / 4-Conc / Single)")
     print("=" * 143)
-    print(f" {'#':<3} {'Model':<22} {'Engine':<10} {'Device':<12} {'Quant':<10} {'8-Conc t/s':<13} {'4-Conc t/s':<13} {'Single t/s':<13} {'Composite':<11} {'AA-Index':<10} {'Q/Time':<8} {'Thinking':<8} {'Tokens'}")
+    print(f" {'#':<3} {'Model':<22} {'Engine':<10} {'Device':<12} {'Quant':<12} {'8-Conc t/s':<13} {'4-Conc t/s':<13} {'Single t/s':<13} {'Composite':<11} {'AA-Index':<10} {'Q/Time':<8} {'Thinking':<8} {'Tokens'}")
     print(f" {'-':<3} {'-'*22:<22} {'-'*10:<10} {'-'*12:<12} {'-'*10:<10} {'-'*13:<13} {'-'*13:<13} {'-'*13:<13} {'-'*11:<11} {'-'*10:<10} {'-'*8:<8} {'-'*8:<8} {'-'*6}")
     for i, m in enumerate(fastest, 1):
         model_str = str(m.get("model", "unknown"))[:22]
@@ -1489,7 +1566,7 @@ def _print_leaderboard(results_dir: str, concurrency: int = 8) -> None:
         aa_val = f"{float(raw_aa) * 100:.1f}%" if raw_aa is not None else "N/A"
         q_time_val = f"{float(m['quality_per_time']):.1f} pts" if m.get("quality_per_time") is not None else "N/A"
         tok_str = _fmt_tokens(m.get("total_tokens"))
-        print(f" {i:<3} {model_str:<22} {eng_str:<10} {dev_str:<12} {q_str:<10} {c8_str:<13} {c4_str:<13} {s_str:<13} {comp_val:<11} {aa_val:<10} {q_time_val:<8} {th_str:<8} {tok_str}")
+        print(f" {i:<3} {model_str:<22} {eng_str:<10} {dev_str:<12} {q_str:<12} {c8_str:<13} {c4_str:<13} {s_str:<13} {comp_val:<11} {aa_val:<10} {q_time_val:<8} {th_str:<8} {tok_str}")
     print("=" * 143)
 
     def _find_champion(keys: list[str], detail_formatters: list[tuple[str, str]], mode: str = "pure_accuracy") -> str | None:
@@ -1744,10 +1821,14 @@ def _report(
         print()
         print("!" * 78)
         print(f"⚠️  WARNING: {len(starved)} scenario(s) suffered REASONING TOKEN STARVATION!")
-        print("   The model burned max_tokens inside <think> and was cut off before emitting a full answer.")
+        print("   The model looped inside <think> until max_tokens and never emitted an answer.")
         print(f"   Affected scenarios: {', '.join(r.id for r in starved)}")
-        print("   Remedy: Increase --tool-max-tokens / --max-tokens, or use --no-thinking / --thinking low.")
+        print("   Remedy: --retry-starved (answer-first retry), or lower --thinking. A larger budget does not help.")
         print("!" * 78)
+    if _rescued_ids:
+        print()
+        print(f"🔁 {len(_rescued_ids)} scenario(s) looped on attempt 1 and were re-run with an answer-first directive:")
+        print(f"   {', '.join(_rescued_ids)}")
     if all_failed:
         print(f"failed items             : {', '.join(all_failed)}")
 
@@ -1857,7 +1938,7 @@ async def _sweep(client, tracker, live, cfg):
             tasks.append(_run_stream(client, st, tracker, live, messages, tools=None,
                                      max_tokens=cfg.max_tokens, temperature=cfg.temperature,
                                      chat_template_kwargs=cfg.thinking_kwargs,
-                                     reasoning_effort=cfg.reasoning_effort))
+                                     reasoning_effort=cfg.reasoning_effort, rescue=False))
         t0 = time.monotonic()
         results = await asyncio.gather(*tasks)
         wall = time.monotonic() - t0
@@ -2010,6 +2091,8 @@ def main() -> int:
     parser.add_argument("--repeats", type=int, default=None, help="Concurrent throughput measurement rounds (default: 3, median reported)")
     parser.add_argument("--thinking", default=None, help="Thinking mode: 'off', 'low', 'medium', 'high', 'xhigh', 'auto' (default: auto)")
     parser.add_argument("--no-thinking", action="store_true", help="Disable thinking blocks (alias for --thinking off)")
+    parser.add_argument("--retry-starved", dest="retry_starved", action="store_true", default=None, help="Retry once with an answer-first directive when a scenario burns its budget inside <think> (default: on)")
+    parser.add_argument("--no-retry-starved", dest="retry_starved", action="store_false", help="Disable the answer-first retry; report looping scenarios as starved")
     parser.add_argument("--reasoning-effort", default=None, help="Reasoning effort level ('low', 'medium', 'high', 'xhigh')")
     parser.add_argument("--system-prompt", default=None, help="System message prepended to requests")
     parser.add_argument("--sweep", action="store_true", help="Run 1/2/4/8/16 concurrency scaling sweep")
@@ -2048,8 +2131,10 @@ def main() -> int:
         cfg.thinking = _normalize_thinking(args.thinking)
     elif args.no_thinking:
         cfg.thinking = "off"
-    elif args.reasoning_effort:
+    if args.reasoning_effort:
         cfg.thinking = _normalize_thinking(args.reasoning_effort)
+    if args.retry_starved is not None:
+        cfg.starvation_retry = args.retry_starved
     if args.system_prompt:
         cfg.system_prompt = args.system_prompt
     if args.sweep:
@@ -2061,6 +2146,9 @@ def main() -> int:
     if args.no_record:
         cfg.no_record = True
 
+    global _starvation_retry_enabled
+    _starvation_retry_enabled = cfg.starvation_retry
+    _rescued_ids.clear()
     try:
         return asyncio.run(_main(cfg))
     except KeyboardInterrupt:

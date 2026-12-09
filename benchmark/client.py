@@ -53,6 +53,11 @@ def extract_quantization_from_text(text: str | None) -> str | None:
         return "MXFP4"
     if re.search(r"\bfp4\b", s) or "-fp4" in s or "_fp4" in s:
         return "FP4"
+    # EXL3/EXL2 checkpoints encode average bits-per-weight (e.g. EXL3-2.5bpw);
+    # report it with the bpw value for precision, before the bare-format fallbacks.
+    m_exl = re.search(r"\bexl([23])[-_ ]?(\d+(?:\.\d+)?)bpw\b", s)
+    if m_exl:
+        return f"EXL{m_exl.group(1)}-{m_exl.group(2)}bpw"
     if "exl3" in s:
         return "EXL3"
     if "exl2" in s:
@@ -79,6 +84,16 @@ def extract_quantization_from_text(text: str | None) -> str | None:
         return "INT8"
 
     return None
+
+
+# Serving/KV-cache precision flags: describe cache dtype, never the weight quantization
+_KV_CACHE_RE = re.compile(
+    r"--kv-cache[= ][^\s]+"
+    r"|kv[-_]cache[-_]dtype[= ][^\s]+"
+    r"|--kv-cache-dtype[= ][^\s]+"
+)
+# --dtype additionally covers the serving dtype flag (weights are quantized separately)
+_CACHE_DTYPE_RE = re.compile(_KV_CACHE_RE.pattern + r"|--dtype[= ][^\s]+")
 
 
 class ChatClient:
@@ -110,7 +125,12 @@ class ChatClient:
         owned_by_set: set[str] = set()
         model_roots: list[str] = []
         model_ids: list[str] = []
-        quant_hints: list[str] = []
+        # Quant hints are tiered: explicit model metadata beats the server process /
+        # container mounts, which beat generic HTTP probe bodies (dtype fields in probe
+        # bodies describe serving/KV-cache dtypes and often mislabel weight quantization).
+        field_hints: list[str] = []
+        proc_hints: list[str] = []
+        probe_hints: list[str] = []
 
         if raw_models:
             for m in raw_models:
@@ -118,14 +138,14 @@ class ChatClient:
                     owned_by_set.add(str(m["owned_by"]).lower())
                 if m.get("root"):
                     model_roots.append(str(m["root"]).lower())
-                    quant_hints.append(str(m["root"]))
+                    field_hints.append(str(m["root"]))
                 if m.get("id"):
                     model_ids.append(str(m["id"]).lower())
-                    quant_hints.append(str(m["id"]))
+                    field_hints.append(str(m["id"]))
                 if m.get("quantization"):
-                    quant_hints.append(str(m["quantization"]))
+                    field_hints.append(str(m["quantization"]))
                 if m.get("format"):
-                    quant_hints.append(str(m["format"]))
+                    field_hints.append(str(m["format"]))
 
         has_gguf = any(".gguf" in s or "gguf" in s for s in model_roots + model_ids)
         has_mlx = any("mlx" in s for s in model_roots + model_ids) or "mlx" in owned_by_set
@@ -156,24 +176,37 @@ class ChatClient:
         # Inspect server responses for quantization hints
         for path, resp in probe_map.items():
             try:
-                text = resp.text
-                quant_hints.append(text)
+                # KV-cache dtype mentions in probe bodies describe cache precision,
+                # not the weight quantization of the loaded checkpoint.
+                text = _KV_CACHE_RE.sub(" ", resp.text)
+                probe_hints.append(text)
                 if resp.headers.get("content-type", "").startswith("application/json"):
                     j = resp.json()
                     if isinstance(j, dict):
-                        for k in ("model_path", "tokenizer_path", "quantization", "load_format", "dtype", "kv_cache_dtype", "model"):
+                        # Skip dtype fields: they describe serving/KV-cache precision,
+                        # not the weight quantization of the loaded checkpoint.
+                        for k in ("model_path", "tokenizer_path", "quantization", "load_format", "model"):
                             if j.get(k):
-                                quant_hints.append(str(j[k]))
+                                probe_hints.append(str(j[k]))
             except Exception:
                 pass
-        # If quantization was not found in HTTP metadata, try inspecting the server process command-line
-        # (either on localhost or on the remote host via SSH if accessible)
-        if not any(extract_quantization_from_text(h) for h in quant_hints):
+        # If quantization was not found in model metadata, inspect the server process
+        # command-line and container mounts (localhost via ps, remote via SSH if configured)
+        if not any(extract_quantization_from_text(h) for h in field_hints):
             try:
                 parsed_url = urllib.parse.urlsplit(self.base_url)
                 target_host = parsed_url.hostname or "127.0.0.1"
                 port_str = str(parsed_url.port or 80)
                 proc_lines: list[str] = []
+
+                def _ssh_run(cmd: str, timeout: float = 3.0) -> str:
+                    res = subprocess.run(
+                        ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=2", ssh_host, cmd],
+                        capture_output=True,
+                        text=True,
+                        timeout=timeout,
+                    )
+                    return res.stdout if res.returncode == 0 else ""
 
                 if target_host in ("127.0.0.1", "localhost", "::1", "0.0.0.0"):
                     res = subprocess.run(
@@ -202,24 +235,37 @@ class ChatClient:
                                             break
                         except Exception:
                             pass
-                    res = subprocess.run(
-                        ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=2", ssh_host, "ps -eo args"],
-                        capture_output=True,
-                        text=True,
-                        timeout=3.0,
-                    )
-                    if res.returncode == 0:
-                        proc_lines = res.stdout.splitlines()
+                    proc_lines = _ssh_run("ps -eo args").splitlines()
 
                 for pline in proc_lines:
                     if port_str in pline or any(eng_term in pline.lower() for eng_term in ("tensorfold", "vllm", "sglang", "llama-server")):
-                        quant_hints.append(pline)
+                        # Strip serving/KV-cache dtype flags: they describe cache precision,
+                        # not the weight quantization of the loaded checkpoint.
+                        proc_hints.append(_CACHE_DTYPE_RE.sub(" ", pline))
+
+                # Containerized servers: resolve the model checkpoint through the
+                # container's bind mounts (the served dir name carries the quantization)
+                if target_host not in ("127.0.0.1", "localhost", "::1", "0.0.0.0"):
+                    ps_lines = _ssh_run("docker ps --format '{{.ID}} {{.Ports}} {{.Names}} {{.Image}}'")
+                    rows = [l.split() for l in ps_lines.splitlines() if l.split()]
+                    # Empty .Ports collapses to fewer columns; match on whatever remains
+                    matched = [
+                        r[0] for r in rows
+                        if any(port_str in x or t in x.lower() for x in r[1:] for t in ("tensorfold", "vllm", "sglang", "llama-server"))
+                    ]
+                    # Host-network containers publish no ports; a single running
+                    # container is unambiguous, otherwise require an explicit match
+                    ids = matched if matched else ([rows[0][0]] if len(rows) == 1 else [])
+                    for cid in ids:
+                        mounts = _ssh_run('docker inspect ' + cid + ' --format "{{range .Mounts}}{{.Source}} {{println}}{{end}}"')
+                        proc_hints.extend(mounts.splitlines())
             except Exception:
                 pass
 
-        # Detect quantization from all gathered hints
+        # Detect quantization from all gathered hints, tiered by reliability:
+        # explicit model metadata -> process command-line & container mounts -> probe bodies
         detected_quant = None
-        for hint in quant_hints:
+        for hint in (*field_hints, *proc_hints, *probe_hints):
             q = extract_quantization_from_text(hint)
             if q:
                 detected_quant = q
