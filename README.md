@@ -236,6 +236,7 @@ The top-3 boards above only display the strongest entries. Every completed bench
 | GLM-5.3-Flash | TensorFold | EXL3-2.5bpw | 104.8 | 89.8% | 91.6% | 82.3 pts | 93.1% | 116.7k |
 | Qwen3.8-Flash-Next | TensorFold | NVFP4 | 154.7 | 89.5% | 87.4% | 76.7 pts | 93.1% | 173.5k |
 | deepseek-v4-flash-0731 | vLLM | EXL3 | 34.3 | 88.6% | 89.8% | 49.7 pts | 93.1% | 152.0k |
+| NemoChonk-Nano | llama.cpp | auto | 290.8 | 87.6% | 86.1% | 89.8 pts | 96.6% | 142.8k |
 | Qwen 3.8 Flash Next ABL | vLLM | NVFP4 | 113.4 | 85.5% | 87.6% | 63.7 pts | 89.7% | 173.9k |
 | Qwen3.8-Flash-Next | TensorFold | INT4-AutoRound | 250.4 | 83.7% | 80.2% | 56.0 pts | 100.0% | 226.8k |
 | Ling-3.0-flash-int4 | SGLang | INT4 | 159.5 | 81.0% | 88.1% | 75.3 pts | 93.1% | 172.0k |
@@ -247,6 +248,9 @@ The top-3 boards above only display the strongest entries. Every completed bench
 
 > **Comparison highlight — `Qwen3.8-Flash-Next` (TensorFold / INT4-AutoRound) vs `RED-SNOW-5.3-FLASH-EXL3` (llama.cpp / EXL3):**
 > TensorFold serves the Qwen model at **6.5×** the 8-concurrent throughput (250.4 vs 38.3 tok/s), **2.4×** single-stream, and **113×** better TTFT (0.46 s vs 51.2 s), finishing the full 13-suite run in 18m48s vs 45m26s. llama.cpp shows no batching benefit (single 31.5 → 8× only 38.3 tok/s) while TensorFold scales 76.9 → 250.4. RED-SNOW is nonetheless the **strongest pure tool-caller** among the llama.cpp entries (28/29 BFCL, 100% multi-turn chains) and ties at Banking/LCR/Omniscience. Its 19-point composite gap is inflated by format-compliance failures (`no choice extracted`, `invalid JSON`, missing answer tags — zero reasoning tokens emitted under `thinking: auto`), so its raw knowledge is likely better than the score indicates.
+
+> **Comparison highlight — `NemoChonk-Nano` (llama.cpp / auto) vs `GLM-5.3-Flash` (TensorFold / EXL3-2.5bpw):**
+> NemoChonk-Nano delivers **2.78×** the 8-concurrent throughput (290.8 vs 104.8 tok/s), **1.50×** the single-stream throughput (91.1 vs 60.6 tok/s), and a much lower TTFT (0.248 s vs 8.505 s), finishing the full run in 10m33s vs 14m56s. It also leads quality/time efficiency (**89.8 vs 82.3 pts**), tool calling (**96.6% vs 93.1%**), and IFEval Hard (**83.3% vs 66.7%**). GLM leads composite intelligence (**89.8% vs 87.6%**), AA-Index (**91.6% vs 86.1%**), Omniscience restraint (**80% vs 60%**), SciCode (**100% vs 83.3%**), and long-context retrieval (**100% vs 75%**). Nemo's SciCode failure was a missing NumPy dependency, so that gap is not a clean model-capability comparison. These runs used different engines, quantization, and dates; this is not a controlled model-only comparison.
 
 ---
 
