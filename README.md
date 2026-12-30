@@ -336,7 +336,7 @@ benchmark/
 
 ## Requirements
 
-- Python ≥ 3.11, `uv`
+- Python ≥ 3.15, `uv`
 - Network access to the model endpoint (default `192.168.1.5:8888`)
 
 ## License
