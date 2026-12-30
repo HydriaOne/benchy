@@ -1,8 +1,8 @@
 ---
 model: "NemoChonk-Nano"
 device: "DGX-Spark"
-engine: "llama.cpp"
-quant: "auto"
+engine: "NemoChonk-Engine"
+quant: "MXFP8"
 endpoint: "http://192.168.1.5:8888"
 thinking: "medium"
 date: "2026-12-30T18:42:39.035570+00:00"
@@ -38,8 +38,8 @@ output_tokens: 93453
 
 - **Date:** 2026-12-30 18:42:39 UTC
 - **Device / GPU:** `DGX-Spark`
-- **Serving Engine:** `llama.cpp`
-- **Quantization:** `auto`
+- **Serving Engine:** `NemoChonk-Engine`
+- **Quantization:** `MXFP8`
 - **Endpoint:** `http://192.168.1.5:8888`
 - **Model:** `NemoChonk-Nano`
 - **Thinking Mode:** `medium`

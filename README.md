@@ -196,31 +196,31 @@ After each benchmark run:
 ===============================================================================================================================================
 Top 3 Smartest Models (Composite Intelligence & Quality/Time Efficiency, AA-Index tiebreak)
 ===============================================================================================================================================
- #   Model                  Engine     Device       Quant        Composite   AA-Index   Q/Time   Tool Acc   GPQA     HLE      Thinking Tokens
- -   ---------------------- ---------- ------------ ---------- ----------- ---------- -------- ---------- -------- -------- -------- ------
- 1   GLM-5.3-Flash          TensorFold Spark        EXL3-2.5bpw  89.8%       91.6%      82.3 pts 93.1%      100.0%   90.0%    medium   116.7k
- 2   Qwen3.8-Flash-Next     TensorFold Spark        NVFP4        89.5%       87.4%      76.7 pts 93.1%      100.0%   80.0%    medium   173.5k
- 3   Qwen3.8-Flash-Next     TensorFold Spark        FP4          89.8%       88.0%      70.3 pts 93.1%      100.0%   80.0%    medium   184.3k
+ #   Model                  Engine           Device       Quant        Composite   AA-Index   Q/Time   Tool Acc   GPQA     HLE      Thinking Tokens
+ -   ---------------------- ---------------- ------------ ---------- ----------- ---------- -------- ---------- -------- -------- -------- ------
+ 1   NemoChonk-Nano         NemoChonk-Engine Spark        MXFP8        87.6%       86.1%      89.8 pts 96.6%      100.0%   90.0%    medium   142.8k
+ 2   GLM-5.3-Flash          TensorFold       Spark        EXL3-2.5bpw  89.8%       91.6%      82.3 pts 93.1%      100.0%   90.0%    medium   116.7k
+ 3   Qwen3.8-Flash-Next     TensorFold       Spark        NVFP4        89.5%       87.4%      76.7 pts 93.1%      100.0%   80.0%    medium   173.5k
 
 ===============================================================================================================================================
 Top 3 Fastest Models (Generation Throughput: 8-Conc / 4-Conc / Single)
 ===============================================================================================================================================
- #   Model                  Engine     Device       Quant        8-Conc t/s    4-Conc t/s    Single t/s    Composite   AA-Index   Q/Time   Thinking Tokens
- -   ---------------------- ---------- ------------ ---------- ------------- ------------- ------------- ----------- ---------- -------- -------- ------
- 1   Nemo-3.5-Lightning     SGLang     Spark        NVFP4        311.0 tok/s   214.9 tok/s   120.4 tok/s   71.3%       80.6%      74.1 pts auto     208.4k
- 2   ornith-1.5-35b-a3b-nvf vLLM       Spark        NVFP4        260.8 tok/s   176.5 tok/s   93.9 tok/s    80.8%       80.8%      86.8 pts auto     180.1k
- 3   Qwen3.8-Flash-Next     TensorFold Spark        INT4-Auto    250.4 tok/s   147.9 tok/s   76.9 tok/s    83.7%       80.2%      56.0 pts auto     226.8k
+ #   Model                  Engine           Device       Quant        8-Conc t/s    4-Conc t/s    Single t/s    Composite   AA-Index   Q/Time   Thinking Tokens
+ -   ---------------------- ---------------- ------------ ---------- ------------- ------------- ------------- ----------- ---------- -------- -------- ------
+ 1   Nemo-3.5-Lightning     SGLang           Spark        NVFP4        311.0 tok/s   214.9 tok/s   120.4 tok/s   71.3%       80.6%      74.1 pts auto     208.4k
+ 2   NemoChonk-Nano         NemoChonk-Engine Spark        MXFP8        290.8 tok/s   201.8 tok/s   91.1 tok/s    87.6%       86.1%      89.8 pts medium   142.8k
+ 3   ornith-1.5-35b-a3b-nvf vLLM             Spark        NVFP4        260.8 tok/s   176.5 tok/s   93.9 tok/s    80.8%       80.8%      86.8 pts auto     180.1k
 ===============================================================================================================================================
 
 ===============================================================================================================================================
 Domain Excellence Champions & Badges
 ===============================================================================================================================================
- • [Agentic & Banking Master] : Qwen3.8-Flash-Next     [TensorFold INT4-Auto ] — 100.0% Tool Acc • 100.0% Banking • 66.7% Terminal
- • [Science & Physics Leader] : Qwen3.8-flash-next     [vLLM       NVFP4     ] — 100.0% CritPt • 100.0% GPQA • 83.3% AIME
- • [Frontier PhD Reasoning]   : deepseek-v4-flash-0731 [vLLM       EXL3      ] — 100.0% IFEval • 100.0% GDPval • 90.0% HLE
- • [Code Intelligence Leader] : Qwen3.8-flash-next     [vLLM       NVFP4     ] — 100.0% HumanEval+ • 100.0% SciCode
- • [Raw Throughput Speed King]: Nemo-3.5-Lightning     [SGLang     NVFP4     ] — 311.0 8-Conc tok/s • 120.4 Single tok/s
- • [Quality/Time Efficiency]  : ornith-1.5-35b-a3b-nvf [vLLM       NVFP4     ] — 86.8 pts Quality/Time
+ • [Agentic & Banking Master] : Qwen3.8-Flash-Next     [TensorFold       INT4-Auto ] — 100.0% Tool Acc • 100.0% Banking • 66.7% Terminal
+ • [Science & Physics Leader] : DeepSeek-V4.1-Flash-12 [SGLang           EXL3-1.60bpw] — 100.0% CritPt • 100.0% GPQA • 100.0% AIME
+ • [Frontier PhD Reasoning]   : deepseek-v4-flash-0731 [vLLM             EXL3      ] — 100.0% IFEval • 100.0% GDPval • 90.0% HLE
+ • [Code Intelligence Leader] : Qwen3.8-flash-next     [vLLM             NVFP4     ] — 100.0% HumanEval+ • 100.0% SciCode
+ • [Raw Throughput Speed King]: Nemo-3.5-Lightning     [SGLang           NVFP4     ] — 311.0 8-Conc tok/s • 120.4 Single tok/s
+ • [Quality/Time Efficiency]  : NemoChonk-Nano         [NemoChonk-Engine MXFP8     ] — 89.8 pts Quality/Time
 ===============================================================================================================================================
 ```
 *(The leaderboard is displayed in terminal only and is not written into the individual model report files. The **Tokens** column reads `total_tokens` from each report's frontmatter; reports produced before this metric existed show `N/A`. Long labels are abbreviated for display only — e.g. `DGX-Spark` → `Spark`, `INT4-AutoRound` → `INT4-Auto` — the report frontmatter always stores the full values.)*
@@ -236,7 +236,7 @@ The top-3 boards above only display the strongest entries. Every completed bench
 | GLM-5.3-Flash | TensorFold | EXL3-2.5bpw | 104.8 | 89.8% | 91.6% | 82.3 pts | 93.1% | 116.7k |
 | Qwen3.8-Flash-Next | TensorFold | NVFP4 | 154.7 | 89.5% | 87.4% | 76.7 pts | 93.1% | 173.5k |
 | deepseek-v4-flash-0731 | vLLM | EXL3 | 34.3 | 88.6% | 89.8% | 49.7 pts | 93.1% | 152.0k |
-| NemoChonk-Nano | llama.cpp | auto | 290.8 | 87.6% | 86.1% | 89.8 pts | 96.6% | 142.8k |
+| NemoChonk-Nano | NemoChonk-Engine | MXFP8 | 290.8 | 87.6% | 86.1% | 89.8 pts | 96.6% | 142.8k |
 | Qwen 3.8 Flash Next ABL | vLLM | NVFP4 | 113.4 | 85.5% | 87.6% | 63.7 pts | 89.7% | 173.9k |
 | Qwen3.8-Flash-Next | TensorFold | INT4-AutoRound | 250.4 | 83.7% | 80.2% | 56.0 pts | 100.0% | 226.8k |
 | Ling-3.0-flash-int4 | SGLang | INT4 | 159.5 | 81.0% | 88.1% | 75.3 pts | 93.1% | 172.0k |
@@ -249,7 +249,7 @@ The top-3 boards above only display the strongest entries. Every completed bench
 > **Comparison highlight — `Qwen3.8-Flash-Next` (TensorFold / INT4-AutoRound) vs `RED-SNOW-5.3-FLASH-EXL3` (llama.cpp / EXL3):**
 > TensorFold serves the Qwen model at **6.5×** the 8-concurrent throughput (250.4 vs 38.3 tok/s), **2.4×** single-stream, and **113×** better TTFT (0.46 s vs 51.2 s), finishing the full 13-suite run in 18m48s vs 45m26s. llama.cpp shows no batching benefit (single 31.5 → 8× only 38.3 tok/s) while TensorFold scales 76.9 → 250.4. RED-SNOW is nonetheless the **strongest pure tool-caller** among the llama.cpp entries (28/29 BFCL, 100% multi-turn chains) and ties at Banking/LCR/Omniscience. Its 19-point composite gap is inflated by format-compliance failures (`no choice extracted`, `invalid JSON`, missing answer tags — zero reasoning tokens emitted under `thinking: auto`), so its raw knowledge is likely better than the score indicates.
 
-> **Comparison highlight — `NemoChonk-Nano` (llama.cpp / auto) vs `GLM-5.3-Flash` (TensorFold / EXL3-2.5bpw):**
+> **Comparison highlight — `NemoChonk-Nano` (NemoChonk-Engine / MXFP8) vs `GLM-5.3-Flash` (TensorFold / EXL3-2.5bpw):**
 > NemoChonk-Nano delivers **2.78×** the 8-concurrent throughput (290.8 vs 104.8 tok/s), **1.50×** the single-stream throughput (91.1 vs 60.6 tok/s), and a much lower TTFT (0.248 s vs 8.505 s), finishing the full run in 10m33s vs 14m56s. It also leads quality/time efficiency (**89.8 vs 82.3 pts**), tool calling (**96.6% vs 93.1%**), and IFEval Hard (**83.3% vs 66.7%**). GLM leads composite intelligence (**89.8% vs 87.6%**), AA-Index (**91.6% vs 86.1%**), Omniscience restraint (**80% vs 60%**), SciCode (**100% vs 83.3%**), and long-context retrieval (**100% vs 75%**). Nemo's SciCode failure was a missing NumPy dependency, so that gap is not a clean model-capability comparison. These runs used different engines, quantization, and dates; this is not a controlled model-only comparison.
 
 ---

@@ -13,6 +13,7 @@ import re
 import sys
 import time
 from dataclasses import dataclass, field
+from decimal import Decimal
 from datetime import datetime, timezone
 from functools import partial
 from typing import Any
@@ -108,6 +109,12 @@ def _fmt_tokens(v: int | float | None) -> str:
     if v >= 1_000:
         return f"{v / 1_000:.1f}k"
     return str(v)
+
+
+def _fmt_percent(v: Any) -> str:
+    if v is None:
+        return "N/A"
+    return f"{Decimal(str(v)) * 100:.1f}%"
 
 
 def _sum_tokens(rows) -> tuple[int, int, int]:
@@ -1493,6 +1500,7 @@ def _print_leaderboard(results_dir: str, concurrency: int = 8) -> None:
                 unique[key] = e
 
     all_records = list(unique.values())
+    engine_width = max(10, max(len(str(m.get("engine") or "unknown")) for m in all_records))
 
     def _smartest_sort_key(m: dict):
         comp = m.get("smart_composite_score")
@@ -1524,33 +1532,33 @@ def _print_leaderboard(results_dir: str, concurrency: int = 8) -> None:
     print("=" * 143)
     print("Top 3 Smartest Models (Composite Intelligence & Quality/Time Efficiency, AA-Index tiebreak)")
     print("=" * 143)
-    print(f" {'#':<3} {'Model':<22} {'Engine':<10} {'Device':<12} {'Quant':<12} {'Composite':<11} {'AA-Index':<10} {'Q/Time':<8} {'Tool Acc':<10} {'GPQA':<8} {'HLE':<8} {'Thinking':<8} {'Tokens'}")
-    print(f" {'-':<3} {'-'*22:<22} {'-'*10:<10} {'-'*12:<12} {'-'*10:<10} {'-'*11:<11} {'-'*10:<10} {'-'*8:<8} {'-'*10:<10} {'-'*8:<8} {'-'*8:<8} {'-'*8:<8} {'-'*6}")
+    print(f" {'#':<3} {'Model':<22} {'Engine':<{engine_width}} {'Device':<12} {'Quant':<12} {'Composite':<11} {'AA-Index':<10} {'Q/Time':<8} {'Tool Acc':<10} {'GPQA':<8} {'HLE':<8} {'Thinking':<8} {'Tokens'}")
+    print(f" {'-':<3} {'-'*22:<22} {'-'*engine_width:<{engine_width}} {'-'*12:<12} {'-'*10:<10} {'-'*11:<11} {'-'*10:<10} {'-'*8:<8} {'-'*10:<10} {'-'*8:<8} {'-'*8:<8} {'-'*8:<8} {'-'*6}")
     for i, m in enumerate(smartest, 1):
         model_str = str(m.get("model", "unknown"))[:22]
-        eng_str = str(m.get("engine", "unknown"))[:10]
+        eng_str = str(m.get("engine", "unknown"))
         dev_str = _format_device(m)
         q_str = _format_quant(m)
         th_str = _format_thinking(m)
         raw_comp = m.get("smart_composite_score")
-        comp_val = f"{float(raw_comp) * 100:.1f}%" if raw_comp is not None else "N/A"
+        comp_val = _fmt_percent(raw_comp)
         raw_aa = m.get("aa_intelligence_index")
-        aa_val = f"{float(raw_aa) * 100:.1f}%" if raw_aa is not None else "N/A"
+        aa_val = _fmt_percent(raw_aa)
         q_time_val = f"{float(m['quality_per_time']):.1f} pts" if m.get("quality_per_time") is not None else "N/A"
-        tool_acc = f"{float(m['tool_call_accuracy']) * 100:.1f}%" if m.get("tool_call_accuracy") is not None else "N/A"
-        gpqa_acc = f"{float(m['gpqa_accuracy']) * 100:.1f}%" if m.get("gpqa_accuracy") is not None else "N/A"
-        hle_acc = f"{float(m['hle_accuracy']) * 100:.1f}%" if m.get("hle_accuracy") is not None else "N/A"
+        tool_acc = _fmt_percent(m.get("tool_call_accuracy"))
+        gpqa_acc = _fmt_percent(m.get("gpqa_accuracy"))
+        hle_acc = _fmt_percent(m.get("hle_accuracy"))
         tok_str = _fmt_tokens(m.get("total_tokens"))
-        print(f" {i:<3} {model_str:<22} {eng_str:<10} {dev_str:<12} {q_str:<12} {comp_val:<11} {aa_val:<10} {q_time_val:<8} {tool_acc:<10} {gpqa_acc:<8} {hle_acc:<8} {th_str:<8} {tok_str}")
+        print(f" {i:<3} {model_str:<22} {eng_str:<{engine_width}} {dev_str:<12} {q_str:<12} {comp_val:<11} {aa_val:<10} {q_time_val:<8} {tool_acc:<10} {gpqa_acc:<8} {hle_acc:<8} {th_str:<8} {tok_str}")
     print()
     print("=" * 143)
     print("Top 3 Fastest Models (Generation Throughput: 8-Conc / 4-Conc / Single)")
     print("=" * 143)
-    print(f" {'#':<3} {'Model':<22} {'Engine':<10} {'Device':<12} {'Quant':<12} {'8-Conc t/s':<13} {'4-Conc t/s':<13} {'Single t/s':<13} {'Composite':<11} {'AA-Index':<10} {'Q/Time':<8} {'Thinking':<8} {'Tokens'}")
-    print(f" {'-':<3} {'-'*22:<22} {'-'*10:<10} {'-'*12:<12} {'-'*10:<10} {'-'*13:<13} {'-'*13:<13} {'-'*13:<13} {'-'*11:<11} {'-'*10:<10} {'-'*8:<8} {'-'*8:<8} {'-'*6}")
+    print(f" {'#':<3} {'Model':<22} {'Engine':<{engine_width}} {'Device':<12} {'Quant':<12} {'8-Conc t/s':<13} {'4-Conc t/s':<13} {'Single t/s':<13} {'Composite':<11} {'AA-Index':<10} {'Q/Time':<8} {'Thinking':<8} {'Tokens'}")
+    print(f" {'-':<3} {'-'*22:<22} {'-'*engine_width:<{engine_width}} {'-'*12:<12} {'-'*10:<10} {'-'*13:<13} {'-'*13:<13} {'-'*13:<13} {'-'*11:<11} {'-'*10:<10} {'-'*8:<8} {'-'*8:<8} {'-'*6}")
     for i, m in enumerate(fastest, 1):
         model_str = str(m.get("model", "unknown"))[:22]
-        eng_str = str(m.get("engine", "unknown"))[:10]
+        eng_str = str(m.get("engine", "unknown"))
         dev_str = _format_device(m)
         q_str = _format_quant(m)
         th_str = _format_thinking(m)
@@ -1561,12 +1569,12 @@ def _print_leaderboard(results_dir: str, concurrency: int = 8) -> None:
         s_val = m.get("single_stream_tps")
         s_str = f"{float(s_val):.1f} tok/s" if s_val is not None else "N/A"
         raw_comp = m.get("smart_composite_score")
-        comp_val = f"{float(raw_comp) * 100:.1f}%" if raw_comp is not None else "N/A"
+        comp_val = _fmt_percent(raw_comp)
         raw_aa = m.get("aa_intelligence_index")
-        aa_val = f"{float(raw_aa) * 100:.1f}%" if raw_aa is not None else "N/A"
+        aa_val = _fmt_percent(raw_aa)
         q_time_val = f"{float(m['quality_per_time']):.1f} pts" if m.get("quality_per_time") is not None else "N/A"
         tok_str = _fmt_tokens(m.get("total_tokens"))
-        print(f" {i:<3} {model_str:<22} {eng_str:<10} {dev_str:<12} {q_str:<12} {c8_str:<13} {c4_str:<13} {s_str:<13} {comp_val:<11} {aa_val:<10} {q_time_val:<8} {th_str:<8} {tok_str}")
+        print(f" {i:<3} {model_str:<22} {eng_str:<{engine_width}} {dev_str:<12} {q_str:<12} {c8_str:<13} {c4_str:<13} {s_str:<13} {comp_val:<11} {aa_val:<10} {q_time_val:<8} {th_str:<8} {tok_str}")
     print("=" * 143)
 
     def _find_champion(keys: list[str], detail_formatters: list[tuple[str, str]], mode: str = "pure_accuracy") -> str | None:
@@ -1600,11 +1608,11 @@ def _print_leaderboard(results_dir: str, concurrency: int = 8) -> None:
                 elif "quality" in key or "efficiency" in key:
                     details.append(f"{val:.1f} {label}")
                 else:
-                    details.append(f"{val * 100:.1f}% {label}")
+                    details.append(f"{_fmt_percent(val)} {label}")
         m_name = str(best_model.get("model", "unknown"))[:22]
-        eng = str(best_model.get("engine", "unknown"))[:10]
+        eng = str(best_model.get("engine", "unknown"))
         q = _format_quant(best_model)
-        return f"{m_name:<22} [{eng:<10} {q:<10}] — {' • '.join(details)}"
+        return f"{m_name:<22} [{eng:<{engine_width}} {q:<10}] — {' • '.join(details)}"
 
     agentic_champ = _find_champion(["tool_call_accuracy", "banking_accuracy", "terminal_accuracy"], [("tool_call_accuracy", "Tool Acc"), ("banking_accuracy", "Banking"), ("terminal_accuracy", "Terminal")], mode="agentic_speed")
     science_champ = _find_champion(["gpqa_accuracy", "critpt_accuracy", "gsm8k_accuracy"], [("critpt_accuracy", "CritPt"), ("gpqa_accuracy", "GPQA"), ("gsm8k_accuracy", "AIME")], mode="pure_accuracy")

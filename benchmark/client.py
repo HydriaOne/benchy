@@ -49,6 +49,8 @@ def extract_quantization_from_text(text: str | None) -> str | None:
         return "INT4-AutoRound"
     if "nvfp4" in s:
         return "NVFP4"
+    if "mxfp8" in s:
+        return "MXFP8"
     if "mxfp4" in s:
         return "MXFP4"
     if re.search(r"\bfp4\b", s) or "-fp4" in s or "_fp4" in s:
@@ -238,7 +240,7 @@ class ChatClient:
                     proc_lines = _ssh_run("ps -eo args").splitlines()
 
                 for pline in proc_lines:
-                    if port_str in pline or any(eng_term in pline.lower() for eng_term in ("tensorfold", "vllm", "sglang", "llama-server")):
+                    if port_str in pline or any(eng_term in pline.lower() for eng_term in ("tensorfold", "vllm", "sglang", "llama-server", "nemochonk")):
                         # Strip serving/KV-cache dtype flags: they describe cache precision,
                         # not the weight quantization of the loaded checkpoint.
                         proc_hints.append(_CACHE_DTYPE_RE.sub(" ", pline))
@@ -251,7 +253,7 @@ class ChatClient:
                     # Empty .Ports collapses to fewer columns; match on whatever remains
                     matched = [
                         r[0] for r in rows
-                        if any(port_str in x or t in x.lower() for x in r[1:] for t in ("tensorfold", "vllm", "sglang", "llama-server"))
+                        if any(port_str in x or t in x.lower() for x in r[1:] for t in ("tensorfold", "vllm", "sglang", "llama-server", "nemochonk"))
                     ]
                     # Host-network containers publish no ports; a single running
                     # container is unambiguous, otherwise require an explicit match
@@ -278,11 +280,19 @@ class ChatClient:
         has_tensorfold_metrics = (
             "/metrics" in probe_map and "tensorfold:" in probe_map["/metrics"].text.lower()
         )
+        has_nemochonk_metrics = (
+            "/metrics" in probe_map and "nemochonk_" in probe_map["/metrics"].text.lower()
+        )
+        has_vllm_metrics = (
+            "/metrics" in probe_map and "vllm:" in probe_map["/metrics"].text.lower()
+        )
 
         # Detect engine
         engine = "OpenAI-Compatible"
 
-        if "tensorfold" in owned_by_set or has_tensorfold_header or has_tensorfold_metrics:
+        if has_nemochonk_metrics:
+            engine = "NemoChonk-Engine"
+        elif "tensorfold" in owned_by_set or has_tensorfold_header or has_tensorfold_metrics:
             engine = "TensorFold"
         elif "mlx" in owned_by_set or has_mlx:
             engine = "MLX (mlx-lm)"
@@ -304,6 +314,8 @@ class ChatClient:
             engine = "TensorRT-LLM"
         elif "litellm" in owned_by_set:
             engine = "LiteLLM"
+        elif has_vllm_metrics:
+            engine = "vLLM"
         elif "/" in probe_map and "sglang is running" in probe_map["/"].text.lower():
             engine = "SGLang"
         elif "/get_server_info" in probe_map:
